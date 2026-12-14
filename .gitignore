@@ -1,0 +1,11 @@
+node_modules/
+docs/exec-plans/
+*.tgz
+*.log
+.env
+.env.*
+coverage/
+.DS_Store
+# Runtime state never belongs in the repo. The server keeps it in the per-system app folder.
+state/
+logs/

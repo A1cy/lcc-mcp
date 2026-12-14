@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// @ts-check
+import { readFileSync } from 'node:fs';
+
+/** @type {{ version: string }} */
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+/**
+ * Each command lives in its own module and is loaded only when asked for, so `--version` and `help`
+ * stay instant.
+ * @type {Record<string, { summary: string, load: () => Promise<{ run: (args: string[]) => Promise<number> | number }> }>}
+ */
+const COMMANDS = {};
+
+function help() {
+  const lines = [
+    `lcc-mcp ${pkg.version}`,
+    'Local Cloud Claude: let Claude Duet work on your own machine through a tunnel you own.',
+    '',
+    'Usage: lcc-mcp <command> [options]',
+    '',
+    ...Object.entries(COMMANDS).map(([name, c]) => `  ${name.padEnd(10)} ${c.summary}`),
+    '  help       Show this text',
+    '  --version  Print the version',
+  ];
+  console.log(lines.join('\n'));
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === '--version' || command === '-v' || command === 'version') {
+    console.log(pkg.version);
+    return 0;
+  }
+  if (!command || command === 'help' || command === '--help' || command === '-h') {
+    help();
+    return 0;
+  }
+  const entry = COMMANDS[command];
+  if (!entry) {
+    console.error(`lcc-mcp: unknown command "${command}". Run "lcc-mcp help".`);
+    return 2;
+  }
+  const mod = await entry.load();
+  return await mod.run(args);
+}
+
+main().then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (err) => {
+    console.error(`lcc-mcp: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+  },
+);
