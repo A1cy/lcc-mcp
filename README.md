@@ -166,7 +166,7 @@ If you want Claude to type into the session already open in your terminal, or to
 ## What is proven, and what is not
 
 - CI installs the packed package on Linux, macOS, Windows and WSL, registers the real service, signs in over OAuth with a test client, calls the tools, runs `canary` and uninstalls. That is 12 steps on each system, on every push.
-- I walked the same steps through a real Tailscale Funnel address and a real Cloudflare quick tunnel. ngrok is tested against a stand-in for its program and not yet through the real one.
+- I walked the same steps through a real Tailscale Funnel address, a real Cloudflare quick tunnel and a real ngrok tunnel on the free plan, all three from Linux inside WSL. CI tests the tunnels against stand-ins for their programs.
 - macOS is proven by CI only. Nobody has walked the sign in from claude.ai to a Mac yet.
 - The session fence is tested against the real Claude Code on Linux, under WSL. On Windows it is tested against a stand-in.
 - Every command in this README runs in `npm run docs:test`.
