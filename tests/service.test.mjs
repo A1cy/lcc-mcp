@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createService, launchdPlist, pickService, readServiceRecord, recordedService, systemdUnit, windowsLauncher, writeServiceRecord } from '../src/install/service.mjs';
+import { createService, launchdPlist, pickService, readServiceRecord, recordedService, systemdUnit, windowsLauncher, windowsTaskXml, writeServiceRecord } from '../src/install/service.mjs';
 import { detectSystem, shellsFound } from '../src/install/system.mjs';
 import { addressFrom, tailscaleBase, tunnelPlan } from '../src/install/tunnels.mjs';
 import { sandbox } from './helpers.mjs';
@@ -29,7 +29,8 @@ function recorder(codes = {}) {
     const line = [file, ...args].join(' ');
     calls.push(line);
     const hit = Object.keys(codes).find((k) => line.includes(k));
-    return { code: hit ? codes[hit] : 0, stdout: line.includes('is-active') ? 'active\n' : '', stderr: hit ? 'refused' : '' };
+    const stdout = line.includes('is-active') ? 'active\n' : file === 'whoami' ? 'desk\\user\r\n' : '';
+    return { code: hit ? codes[hit] : 0, stdout, stderr: hit ? 'refused' : '' };
   };
   return { calls, run };
 }
@@ -100,9 +101,17 @@ test('the Windows task starts at logon through a hidden launcher script', async 
   const r = recorder();
   const service = createService('schtasks', s, { run: r.run });
   await service.install();
-  assert.match(r.calls[0], /^schtasks \/Create \/TN lcc-mcp \/SC ONLOGON \/RL LIMITED \/F \/TR wscript\.exe ".*service\.vbs"$/);
-  assert.equal(r.calls[1], 'schtasks /Run /TN lcc-mcp');
+  // The task is made from XML with a trigger for this one account, which needs no administrator.
+  assert.equal(r.calls[0], 'whoami');
+  assert.match(r.calls[1], /^schtasks \/Create \/TN lcc-mcp \/XML .*service-task\.xml \/F$/);
+  assert.equal(r.calls[2], 'schtasks /Run /TN lcc-mcp');
   assert.equal(existsSync(join(s.paths.stateDir, 'service.vbs')), true);
+  assert.equal(existsSync(join(s.paths.stateDir, 'service-task.xml')), false, 'the XML file is removed once the task exists');
+  const xml = windowsTaskXml('C:\\Users\\user\\a & b\\service.vbs', 'desk\\user');
+  assert.match(xml, /<LogonTrigger><Enabled>true<\/Enabled><UserId>desk\\user<\/UserId><\/LogonTrigger>/);
+  assert.match(xml, /<RunLevel>LeastPrivilege<\/RunLevel>/);
+  assert.match(xml, /<Command>wscript\.exe<\/Command><Arguments>&quot;C:\\Users\\user\\a &amp; b\\service\.vbs&quot;<\/Arguments>/);
+  assert.match(xml, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/);
   await service.remove();
   assert.ok(r.calls.includes('schtasks /Delete /TN lcc-mcp /F'));
   assert.equal(existsSync(join(s.paths.stateDir, 'service.vbs')), false);

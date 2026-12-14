@@ -54,9 +54,10 @@ export function resolveProgram(command, args, platform = process.platform, env =
   if (!full) return null;
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(full)) {
     // A .cmd shim only starts through the command interpreter. Every argument here is a fixed flag,
-    // an id or a path this program made, so quoting the ones with spaces is enough.
+    // an id or a path this program made, so quoting the ones with spaces is enough. The line goes
+    // over whole, with no argument list, which is the form Node asks for with a shell.
     const q = (/** @type {string} */ s) => (/[\s&()^]/.test(s) ? `"${s}"` : s);
-    return { file: q(full), args: args.map(q), shell: true };
+    return { file: [full, ...args].map(q).join(' '), args: [], shell: true };
   }
   return { file: full, args, shell: false };
 }

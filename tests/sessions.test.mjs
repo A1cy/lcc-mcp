@@ -243,6 +243,6 @@ test('the Claude Code command resolves per system', () => {
   writeFileSync(join(dir, 'claude.CMD'), '@echo off\n');
   const shim = resolveClaude('claude', ['-p', '--settings', 'C:\\Users\\user\\My Files\\s.json'], 'win32', { PATH: dir, PATHEXT: '.EXE;.CMD' });
   assert.equal(shim?.shell, true);
-  assert.equal(shim?.file, `"${join(dir, 'claude.CMD')}"`);
-  assert.deepEqual(shim?.args, ['-p', '--settings', '"C:\\Users\\user\\My Files\\s.json"']);
+  assert.equal(shim?.file, `"${join(dir, 'claude.CMD')}" -p --settings "C:\\Users\\user\\My Files\\s.json"`);
+  assert.deepEqual(shim?.args, []);
 });

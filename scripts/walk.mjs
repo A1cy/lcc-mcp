@@ -6,6 +6,7 @@
 //
 //   npm run walk                        use the service manager this system has
 //   npm run walk -- --service background
+//   npm run walk -- --expect-service systemd   fail when init settled for another kind of service
 //   npm run walk -- --keep              leave the temp folder in place to look at it
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ const standInClaude = join(repo, 'tests', 'fixtures', 'fake-claude.mjs');
 const argv = process.argv.slice(2);
 const keep = argv.includes('--keep');
 const serviceFlag = argv.includes('--service') ? ['--service', argv[argv.indexOf('--service') + 1]] : [];
+const expectService = argv.includes('--expect-service') ? argv[argv.indexOf('--expect-service') + 1] : '';
 
 const T = mkdtempSync(join(tmpdir(), 'lcc-walk-'));
 const id = T.slice(-6).toLowerCase().replace(/[^a-z0-9]/g, 'x');
@@ -45,7 +47,11 @@ function must(cond, what) {
 }
 /** @param {string} cmd @param {string[]} args @param {object} [more] */
 function sh(cmd, args, more = {}) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', env, shell: process.platform === 'win32' && cmd === 'npm', windowsHide: true, ...more });
+  // On Windows npm is a .cmd file, which only starts through the command interpreter, as one line.
+  const viaShell = process.platform === 'win32' && cmd === 'npm';
+  const line = [cmd, ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
+  const opts = { encoding: /** @type {const} */ ('utf8'), env, windowsHide: true, ...more };
+  const r = viaShell ? spawnSync(line, { ...opts, shell: true }) : spawnSync(cmd, args, opts);
   return { code: r.status ?? 1, out: `${r.stdout || ''}${r.stderr || ''}` };
 }
 /** The installed command. @param {...string} args */
@@ -116,6 +122,7 @@ async function main() {
   const supervisor = () => JSON.parse(readFileSync(join(paths.stateDir, 'supervisor.json'), 'utf8'));
   /** @type {string} */
   const service = JSON.parse(readFileSync(join(paths.stateDir, 'service.json'), 'utf8')).kind;
+  if (expectService && service !== expectService) throw new Error(`init registered the service as "${service}", and this run expects "${expectService}"`);
   ok('lcc-mcp init prints the connector URL and the owner key once', `${secs(t)}, service: ${service}`);
 
   // 3. Sign in the way Claude does and ask the first question.

@@ -1,0 +1,85 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Node 20 is the oldest version the package supports, so one leg stays on it.
+          - { name: Linux, os: ubuntu-latest, node: 20, service: systemd }
+          - { name: macOS, os: macos-latest, node: 22, service: launchd }
+          - { name: Windows, os: windows-latest, node: 24, service: schtasks }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the scrub reads every commit
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Start the user service manager (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          test -S "/run/user/$(id -u)/bus"
+      # Pack, install the tarball in a clean home, init with the stand-in claude, sign in, tool calls,
+      # canary, a killed server coming back, rotate, doctor, uninstall. Fails past 180 seconds.
+      - name: Walk
+        run: node scripts/walk.mjs --expect-service ${{ matrix.service }}
+      - name: Scrub
+        run: npm run scrub
+
+  wsl:
+    name: WSL
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: Vampire/setup-wsl@v7
+        with:
+          distribution: Ubuntu-24.04
+          additional-packages: curl ca-certificates git xz-utils
+      - name: Node inside WSL
+        shell: wsl-bash {0}
+        run: |
+          set -euo pipefail
+          sums=$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt)
+          file=$(echo "$sums" | grep -o 'node-v[0-9.]*-linux-x64.tar.xz' | head -1)
+          curl -fsSL "https://nodejs.org/dist/latest-v22.x/$file" -o "/tmp/$file"
+          (cd /tmp && echo "$sums" | grep " $file\$" | sha256sum -c -)
+          tar -xJf "/tmp/$file" -C /usr/local --strip-components=1
+          node -v
+      # The checkout sits on the Windows disk and the action signs in as root. Work on a copy on the
+      # Linux disk as an ordinary user, the way a WSL user would have the repo.
+      - name: Typecheck, tests, walk and scrub inside WSL
+        shell: wsl-bash {0}
+        run: |
+          set -euo pipefail
+          uname -r
+          useradd -m -s /bin/bash user
+          cp -r . /home/user/lcc-mcp
+          chown -R user:user /home/user/lcc-mcp
+          runuser -l user -c 'set -e; cd ~/lcc-mcp; npm ci; npm run typecheck; npm test; node scripts/walk.mjs; npm run scrub'

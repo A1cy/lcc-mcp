@@ -127,6 +127,36 @@ export function windowsLauncher(spec) {
   ].join('\r\n');
 }
 
+/**
+ * The scheduled task as Task Scheduler's own XML. `schtasks /SC ONLOGON` asks for a task that runs
+ * when anyone signs in, which Windows only lets an administrator make. A task that runs when this
+ * one user signs in needs no administrator, and the XML form is the way to ask for it.
+ * @param {string} launcher   full path of the .vbs launcher
+ * @param {string} user       the account as `whoami` prints it
+ */
+export function windowsTaskXml(launcher, user) {
+  /** @param {string} s */
+  const x = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '  <RegistrationInfo><Description>lcc-mcp, the bridge between Claude and this computer</Description></RegistrationInfo>',
+    `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${x(user)}</UserId></LogonTrigger></Triggers>`,
+    `  <Principals><Principal id="Author"><UserId>${x(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
+    '  <Settings>',
+    '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+    '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+    '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+    '    <StartWhenAvailable>true</StartWhenAvailable>',
+    '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
+    '    <Enabled>true</Enabled>',
+    '  </Settings>',
+    `  <Actions Context="Author"><Exec><Command>wscript.exe</Command><Arguments>${x(`"${launcher}"`)}</Arguments></Exec></Actions>`,
+    '</Task>',
+    '',
+  ].join('\r\n');
+}
+
 /** @param {number} pid */
 function alive(pid) {
   if (!pid) return false;
@@ -290,6 +320,7 @@ export function createService(kind, spec, deps = {}) {
 
   if (kind === 'schtasks') {
     const launcher = path.join(paths.stateDir, 'service.vbs');
+    const taskFile = path.join(paths.stateDir, 'service-task.xml');
     return {
       kind,
       name,
@@ -298,7 +329,13 @@ export function createService(kind, spec, deps = {}) {
       async install() {
         mkdirSync(paths.stateDir, { recursive: true });
         writeFileSync(launcher, windowsLauncher(spec));
-        must(run('schtasks', ['/Create', '/TN', name, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F', '/TR', `wscript.exe "${launcher}"`]), 'schtasks /Create');
+        const who = run('whoami', []);
+        if (who.code !== 0 || !who.stdout.trim()) throw new Error('whoami did not name the signed in account');
+        // Task Scheduler reads UTF-16 with a byte order mark.
+        writeFileSync(taskFile, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(windowsTaskXml(launcher, who.stdout.trim()), 'utf16le')]));
+        const made = run('schtasks', ['/Create', '/TN', name, '/XML', taskFile, '/F']);
+        rmSync(taskFile, { force: true });
+        must(made, 'schtasks /Create');
         await stopSupervisor(paths);
         must(run('schtasks', ['/Run', '/TN', name]), 'schtasks /Run');
       },

@@ -1,0 +1,2 @@
+# One line ending everywhere, so a Windows checkout runs the same files Linux and macOS do.
+* text=auto eol=lf

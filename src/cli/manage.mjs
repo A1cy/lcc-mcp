@@ -98,7 +98,7 @@ export async function uninstall(args) {
       // Something else lives there. Leave it.
     }
   };
-  for (const name of ['owner.json', 'tokens.json', 'codes.json', 'clients.json', 'lock.json', 'service.json', 'service.vbs', 'supervisor.json', 'tunnel.json', 'OFF']) {
+  for (const name of ['owner.json', 'tokens.json', 'codes.json', 'clients.json', 'lock.json', 'service.json', 'service.vbs', 'service-task.xml', 'supervisor.json', 'tunnel.json', 'OFF']) {
     rmSync(path.join(paths.stateDir, name), { force: true });
   }
   const leftovers = existsSync(paths.stateDir) ? readdirSync(paths.stateDir, { withFileTypes: true }).filter((d) => d.isFile() && /\.tmp$/.test(d.name)) : [];
