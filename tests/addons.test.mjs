@@ -1,14 +1,13 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadAddons } from '../src/addons.mjs';
 import { callTool, listTools, signIn } from '../src/oauth-client.mjs';
 import { BUILT_IN } from '../src/tools/index.mjs';
-import { startServer } from './helpers.mjs';
+import { startServer, tempDir } from './helpers.mjs';
 
 const HELLO = fileURLToPath(new URL('../examples/addon-hello', import.meta.url));
 const WIN = process.platform === 'win32';
@@ -16,7 +15,7 @@ const shellOn = { shell: { enabled: true, program: WIN ? 'powershell' : 'bash', 
 
 /** @param {string} source */
 function addonFolder(source) {
-  const dir = mkdtempSync(join(tmpdir(), 'lcc-addon-'));
+  const dir = tempDir('lcc-addon-');
   writeFileSync(join(dir, 'index.mjs'), source);
   return dir;
 }
@@ -78,7 +77,7 @@ test('following docs/extending.md gives the same result', async () => {
 });
 
 test('a broken add-on stops the load and says which one and why', async () => {
-  const empty = mkdtempSync(join(tmpdir(), 'lcc-addon-'));
+  const empty = tempDir('lcc-addon-');
   await assert.rejects(loadAddons([empty]), /no index\.mjs/);
   await assert.rejects(loadAddons([addonFolder('export default () => ({ tools: [{ name: "shell", handler() {} }] });')], BUILT_IN), /"shell" is already taken/);
   await assert.rejects(loadAddons([addonFolder('export default () => ({ tools: [{ name: "Bad Name", handler() {} }] });')]), /lower case/);

@@ -1,6 +1,6 @@
 // @ts-check
 // Shared test setup: a throwaway app folder, a config, and a real server on a free loopback port.
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseConfig } from '../src/config.mjs';
@@ -8,9 +8,32 @@ import { appPaths } from '../src/paths.mjs';
 import { createApp, freePort, listen } from '../src/server.mjs';
 import { createStore } from '../src/store.mjs';
 
+// Whatever a test does, its temp folders go when the test process ends, and no supervisor it
+// started keeps running.
+/** @type {string[]} */
+const made = [];
+process.on('exit', () => {
+  for (const dir of made) {
+    try {
+      const { pid } = JSON.parse(readFileSync(join(dir, 'app', 'state', 'supervisor.json'), 'utf8'));
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // No supervisor was left running.
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A temp folder that is removed when the test process ends. @param {string} prefix */
+export function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
 /** A fresh folder that holds an app folder and one shared root. */
 export function sandbox() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lcc-test-')));
+  const dir = realpathSync(tempDir('lcc-test-'));
   const root = join(dir, 'shared');
   mkdirSync(root);
   const paths = appPaths({ LCC_MCP_HOME: join(dir, 'app') });

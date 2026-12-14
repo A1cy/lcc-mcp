@@ -1,6 +1,7 @@
 // @ts-check
 // Find a program on PATH without running a shell, the same way on every system.
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 /**
@@ -33,4 +34,29 @@ export function which(command, env = process.env, platform = process.platform) {
     if (hit) return hit;
   }
   return null;
+}
+
+/**
+ * Turn a configured command (Claude Code, a tunnel program) into something spawn can start on this
+ * system. A path that ends in .mjs or .js runs through node, which is how tests swap in a stand-in.
+ * @param {string} command
+ * @param {string[]} args
+ * @param {NodeJS.Platform} [platform]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {{ file: string, args: string[], shell: boolean } | null} null when the command is not found
+ */
+export function resolveProgram(command, args, platform = process.platform, env = process.env) {
+  const expanded = command.startsWith('~') ? path.join(homedir(), command.slice(1)) : command;
+  if (/\.(mjs|cjs|js)$/i.test(expanded)) {
+    return existsSync(expanded) ? { file: process.execPath, args: [expanded, ...args], shell: false } : null;
+  }
+  const full = which(expanded, env, platform);
+  if (!full) return null;
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(full)) {
+    // A .cmd shim only starts through the command interpreter. Every argument here is a fixed flag,
+    // an id or a path this program made, so quoting the ones with spaces is enough.
+    const q = (/** @type {string} */ s) => (/[\s&()^]/.test(s) ? `"${s}"` : s);
+    return { file: q(full), args: args.map(q), shell: true };
+  }
+  return { file: full, args, shell: false };
 }

@@ -40,7 +40,7 @@ test('secrets-files guards the shell and read_file', () => {
 });
 
 test("bridge-config guards the bridge's own files and its switch commands", () => {
-  for (const c of ['echo x >> ~/.config/lcc-mcp/config.json', 'cat ~/.local/state/lcc-mcp/owner.json', 'notepad %APPDATA%\\lcc-mcp\\config.json', 'lcc-mcp on', 'lcc-mcp rotate', 'npx lcc-mcp uninstall']) {
+  for (const c of ['echo x >> ~/.config/lcc-mcp/config.json', 'cat ~/.local/state/lcc-mcp/owner.json', 'notepad %APPDATA%\\lcc-mcp\\config.json', 'lcc-mcp on', 'lcc-mcp rotate', 'npx lcc-mcp uninstall', 'lcc-mcp init --force --root /']) {
     assert.equal(hit('shell', c), 'bridge-config', c);
   }
   for (const c of ['lcc-mcp doctor', 'lcc-mcp off', 'lcc-mcp canary']) assert.equal(hit('shell', c), null, c);

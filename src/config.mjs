@@ -37,7 +37,12 @@ export const configSchema = z.object({
   tunnel: z
     .object({
       kind: z.enum(['tailscale', 'cloudflare', 'ngrok', 'none']),
+      // cloudflare: the name of a named tunnel. Left out, a quick tunnel is used.
       detail: z.string().optional(),
+      // tailscale: the path of the Funnel route, when the address is shared with other servers.
+      path: z.string().optional(),
+      // The tunnel program, when it is not on PATH under its usual name.
+      program: z.string().optional(),
     })
     .optional(),
 });

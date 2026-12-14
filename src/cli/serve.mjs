@@ -14,7 +14,9 @@ import { VERSION } from '../version.mjs';
  */
 export async function run(_args) {
   const paths = appPaths();
-  const config = loadConfig(paths);
+  const loaded = loadConfig(paths);
+  // The supervisor passes the live tunnel address when it differs from the one in the config file.
+  const config = process.env.LCC_MCP_PUBLIC_BASE ? { ...loaded, publicBase: process.env.LCC_MCP_PUBLIC_BASE.replace(/\/+$/, '') } : loaded;
   const store = createStore(paths);
   const port = Number(process.env.LCC_MCP_PORT || config.port);
   const addons = await loadAddons(config.addons, BUILT_IN);

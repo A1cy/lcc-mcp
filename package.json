@@ -21,7 +21,9 @@
     "test": "node --test",
     "typecheck": "tsc --noEmit -p jsconfig.json",
     "scrub": "node scripts/scrub.mjs",
-    "canary": "node bin/lcc-mcp.mjs canary"
+    "canary": "node bin/lcc-mcp.mjs canary",
+    "doctor:test": "node --test tests/doctor.test.mjs",
+    "walk": "node scripts/walk.mjs"
   },
   "keywords": [
     "mcp",

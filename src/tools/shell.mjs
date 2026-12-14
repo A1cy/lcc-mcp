@@ -37,7 +37,7 @@ export function shellCommand(program, command) {
  */
 export function shellTool(config, paths) {
   const { enabled, program, timeoutSeconds } = config.shell;
-  const howToEnable = `The owner turns it on by setting "shell": { "enabled": true } in ${paths.configFile} and restarting lcc-mcp.`;
+  const howToEnable = `The owner turns it on by setting "shell": { "enabled": true } in ${paths.configFile}, then running: lcc-mcp restart`;
   return {
     name: 'shell',
     title: enabled ? `Run a command (${program})` : 'Run a command (switched off)',

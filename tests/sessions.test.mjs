@@ -1,6 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { parseConfig } from '../src/config.mjs';
 import { callTool, signIn } from '../src/oauth-client.mjs';
 import { createSessions, resolveClaude, rulePath, sessionArgs, sessionSettings } from '../src/sessions/dispatch.mjs';
 import { parseStream, summarize } from '../src/sessions/read.mjs';
-import { sandbox, startServer } from './helpers.mjs';
+import { sandbox, startServer, tempDir } from './helpers.mjs';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 
@@ -239,7 +239,7 @@ test('the Claude Code command resolves per system', () => {
   assert.equal(resolveClaude('no-such-claude-command-here', []), null);
   assert.equal(resolveClaude(join(tmpdir(), 'missing-script.mjs'), []), null);
   // A Windows npm install gives a .cmd shim, which only starts through the command interpreter.
-  const dir = mkdtempSync(join(tmpdir(), 'lcc shim '));
+  const dir = tempDir('lcc shim ');
   writeFileSync(join(dir, 'claude.CMD'), '@echo off\n');
   const shim = resolveClaude('claude', ['-p', '--settings', 'C:\\Users\\user\\My Files\\s.json'], 'win32', { PATH: dir, PATHEXT: '.EXE;.CMD' });
   assert.equal(shim?.shell, true);

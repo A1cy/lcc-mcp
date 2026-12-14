@@ -11,8 +11,16 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
  * @type {Record<string, { summary: string, load: () => Promise<{ run: (args: string[]) => Promise<number> | number }> }>}
  */
 const COMMANDS = {
+  init: { summary: 'Set up this computer: tunnel, folders, service, owner key', load: () => import('../src/cli/init.mjs') },
+  doctor: { summary: 'Check every link and print the fix for each broken one', load: () => import('../src/cli/doctor.mjs') },
   canary: { summary: 'Prove the safe defaults hold on this computer', load: () => import('../src/cli/canary.mjs') },
+  off: { summary: 'Refuse every call from Claude until "on"', load: () => import('../src/cli/manage.mjs').then((m) => ({ run: m.off })) },
+  on: { summary: 'Accept calls again', load: () => import('../src/cli/manage.mjs').then((m) => ({ run: m.on })) },
+  restart: { summary: 'Start the service again, after a config change', load: () => import('../src/cli/manage.mjs').then((m) => ({ run: m.restart })) },
+  rotate: { summary: 'Make a new owner key and drop every token', load: () => import('../src/cli/manage.mjs').then((m) => ({ run: m.rotate })) },
+  uninstall: { summary: 'Remove the service, the config and the keys', load: () => import('../src/cli/manage.mjs').then((m) => ({ run: m.uninstall })) },
   serve: { summary: 'Run the server in the foreground', load: () => import('../src/cli/serve.mjs') },
+  supervise: { summary: 'Run the server and the tunnel and keep both alive (the service runs this)', load: () => import('../src/cli/supervise.mjs') },
 };
 
 function help() {

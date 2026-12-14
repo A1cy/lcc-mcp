@@ -42,7 +42,7 @@ export const STARTER_RULES = [
   },
   {
     name: 'bridge-config',
-    match: '(\\.config|\\.local[/\\\\]state|Application Support|AppData[/\\\\]Roaming|%APPDATA%|\\$env:APPDATA|\\$XDG_(CONFIG|STATE)_HOME)[/\\\\]lcc-mcp\\b|\\blcc-mcp\\s+(on|rotate|uninstall)\\b',
+    match: '(\\.config|\\.local[/\\\\]state|Application Support|AppData[/\\\\]Roaming|%APPDATA%|\\$env:APPDATA|\\$XDG_(CONFIG|STATE)_HOME)[/\\\\]lcc-mcp\\b|\\blcc-mcp\\s+(on|rotate|uninstall|init)\\b',
     action: 'refuse',
   },
 ];

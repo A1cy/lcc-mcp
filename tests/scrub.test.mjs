@@ -2,12 +2,12 @@
 // Every planted string here is assembled at run time, so this file itself stays clean under the scrub.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GENERIC_RULES, loadWords, scanText } from '../scripts/scrub.mjs';
+import { tempDir } from './helpers.mjs';
 
 const scrub = fileURLToPath(new URL('../scripts/scrub.mjs', import.meta.url));
 const PLANTED = ['zz', 'planted', 'word'].join('');
@@ -17,7 +17,7 @@ const PLANTED = ['zz', 'planted', 'word'].join('');
  * @param {string[]} words
  */
 function fixture(files, words) {
-  const root = mkdtempSync(join(tmpdir(), 'lcc-scrub-'));
+  const root = tempDir('lcc-scrub-');
   const repo = join(root, 'repo');
   mkdirSync(repo);
   for (const [name, body] of Object.entries(files)) writeFileSync(join(repo, name), body);
