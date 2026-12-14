@@ -43,16 +43,46 @@ function send(res, status, body, headers = {}) {
   res.end(isJson ? JSON.stringify(body) : body);
 }
 
-/** @param {http.IncomingMessage} req */
-async function readBody(req) {
-  const chunks = [];
-  let size = 0;
-  for await (const c of req) {
-    size += c.length;
-    if (size > MAX_BODY) throw new Error('body too large');
-    chunks.push(c);
-  }
-  return Buffer.concat(chunks).toString('utf8');
+class BodyTooLarge extends Error {}
+
+/**
+ * The request body as text. A body past the limit rejects with BodyTooLarge and the connection is
+ * left open, so the caller can still be told why (refuseLarge).
+ * @param {http.IncomingMessage} req
+ * @returns {Promise<string>}
+ */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length']) > MAX_BODY) return reject(new BodyTooLarge('body too large'));
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      if (size > MAX_BODY) return; // already refused: the rest falls away
+      size += c.length;
+      if (size > MAX_BODY) {
+        chunks.length = 0;
+        return reject(new BodyTooLarge('body too large'));
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/**
+ * Answer 413. What is left of the upload is thrown away for at most a second, so the caller gets to
+ * read the answer, and then the connection is closed.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ */
+function refuseLarge(req, res) {
+  req.resume();
+  res.on('finish', () => {
+    if (!req.complete) setTimeout(() => req.destroy(), 1000).unref();
+  });
+  send(res, 413, { error: 'body_too_large', error_description: `A request body may be at most ${MAX_BODY} bytes.` });
 }
 
 /**
@@ -157,7 +187,11 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
     let body;
     try {
       body = JSON.parse(await readBody(req));
-    } catch {
+    } catch (e) {
+      if (e instanceof BodyTooLarge) {
+        store.logCall({ refused: 'body_too_large', path: '/mcp', ip: ctx.ip });
+        return refuseLarge(req, res);
+      }
       return send(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null });
     }
     if (body?.method && body.method !== 'tools/call') store.logCall({ rpc: body.method, ip: ctx.ip });
@@ -220,6 +254,10 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
       }
       return send(res, 404, { error: 'not_found' });
     } catch (e) {
+      if (e instanceof BodyTooLarge && !res.headersSent) {
+        store.logCall({ refused: 'body_too_large', path, ip });
+        return refuseLarge(req, res);
+      }
       store.logCall({ error: e instanceof Error ? e.message : String(e), path, ip });
       if (!res.headersSent) send(res, 500, { error: 'server_error' });
     }

@@ -147,8 +147,15 @@ test('GET /mcp is refused, unknown paths are 404, an oversized body is not accep
     const get = await fetch(`${s.base}/mcp`, { headers: { authorization: `Bearer ${accessToken}` } });
     assert.equal(get.status, 405);
     assert.equal((await fetch(`${s.base}/nope`)).status, 404);
-    const big = await fetch(`${s.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(2_100_000) }).catch(() => null);
-    assert.ok(big === null || big.status >= 400);
+    // The answer has to arrive: a server that just hangs up leaves some callers waiting for ever.
+    const post = (/** @type {string} */ path, /** @type {Record<string, string>} */ headers = {}) =>
+      fetch(`${s.base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: 'x'.repeat(2_100_000), signal: AbortSignal.timeout(15_000) });
+    const big = await post('/register');
+    assert.equal(big.status, 413);
+    assert.equal((await big.json()).error, 'body_too_large');
+    assert.equal((await post('/mcp', { authorization: `Bearer ${accessToken}` })).status, 413);
+    assert.equal((await fetch(`${s.base}/health`)).status, 200, 'the server still answers after refusing');
+    assert.equal(logLines(s.paths.callsLog).filter((l) => l.refused === 'body_too_large').length, 2, 'both refusals are in the audit log');
   } finally {
     await s.close();
   }

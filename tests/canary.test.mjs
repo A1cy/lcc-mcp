@@ -6,14 +6,15 @@ import { test } from 'node:test';
 import { runCanary } from '../src/cli/canary.mjs';
 import { parseConfig } from '../src/config.mjs';
 import { STARTER_RULES } from '../src/rules.mjs';
-import { sandbox } from './helpers.mjs';
+import { FAKE_CLAUDE, sandbox } from './helpers.mjs';
 
 const WIN = process.platform === 'win32';
 
 /** @param {Record<string, unknown>} [extra] */
 function setup(extra = {}) {
   const box = sandbox();
-  return { realPaths: box.paths, config: parseConfig({ publicBase: 'https://bridge.example.com', roots: [box.root], ...extra }) };
+  // The stand-in claude, so the result does not depend on Claude Code being installed where this runs.
+  return { realPaths: box.paths, config: parseConfig({ publicBase: 'https://bridge.example.com', roots: [box.root], dispatch: { claude: FAKE_CLAUDE }, ...extra }) };
 }
 
 /** @param {{ checks: import('../src/cli/canary.mjs').Check[] }} r @param {string} state */
@@ -25,6 +26,12 @@ test('the defaults pass every check', async () => {
   assert.deepEqual(names(r, 'fail'), []);
   assert.deepEqual(names(r, 'note'), []);
   assert.ok(r.checks.length >= 15);
+});
+
+test('a claude command that is not installed is a note, not a failure', async () => {
+  const r = await runCanary(setup({ dispatch: { claude: 'no-such-claude-command-here' } }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(names(r, 'note'), ['Claude Code']);
 });
 
 test('with the roots fence removed, canary fails and names it', async () => {

@@ -3,10 +3,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseConfig } from '../src/config.mjs';
 import { appPaths } from '../src/paths.mjs';
 import { createApp, freePort, listen } from '../src/server.mjs';
 import { createStore } from '../src/store.mjs';
+
+/** The stand-in for Claude Code, so no test depends on the real one being installed. */
+export const FAKE_CLAUDE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 
 // Whatever a test does, its temp folders go when the test process ends, and no supervisor it
 // started keeps running.
