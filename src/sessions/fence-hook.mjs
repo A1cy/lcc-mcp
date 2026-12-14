@@ -18,11 +18,18 @@ export const FENCED_TOOLS = ['Read', 'Grep', 'Glob'];
 const GLOB_CHARS = /[*?[\]{}]/;
 
 /**
+ * True when a file pattern could reach outside the folder it starts in: a ".." step, or, in a
+ * pattern with alternatives (braces or round brackets), a ".." anywhere or one that starts at the
+ * disk root, the home folder or a drive. Alternatives are not expanded here. A pattern whose
+ * meaning is not plain is refused.
  * @param {string} pattern
  * @returns {boolean}
  */
 function climbs(pattern) {
-  return String(pattern).split(/[\\/]/).includes('..');
+  const p = String(pattern);
+  if (p.split(/[\\/]/).includes('..')) return true;
+  if (!/[{(]/.test(p)) return false;
+  return p.includes('..') || /[{(,|]\s*(?:[\\/~]|[A-Za-z]:)/.test(p);
 }
 
 /**
@@ -61,7 +68,7 @@ export function decide(call, fence) {
     // Grep's pattern is text to look for. Its glob, and Glob's pattern, choose files.
     const filePatterns = tool === 'Glob' ? [input.pattern] : [input.glob];
     for (const pattern of filePatterns.filter(Boolean)) {
-      if (climbs(String(pattern))) return { allow: false, reason: 'A pattern may not climb out of its folder with "..".' };
+      if (climbs(String(pattern))) return { allow: false, reason: 'A file pattern may not use "..", and its alternatives may not start at the disk root, the home folder or a drive.' };
       const base = globBase(String(pattern));
       if (base) targets.push(base);
     }

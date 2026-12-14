@@ -64,6 +64,15 @@ test('Grep and Glob: the folder searched and the file pattern both stay inside',
   assert.equal(ask('Glob', { pattern: 'sub/../../*.txt' }).allow, false);
   assert.equal(ask('Glob', { pattern: '*.txt', path: dir }).allow, false);
   assert.equal(ask('Glob', { pattern: '~/*' }).allow, false);
+  // Alternatives can hide a way out from a check that only looks at whole path steps.
+  for (const pattern of ['{..,sub}/*.txt', 'sub/{../..,x}/*', '{/etc,sub}/*', `{sub,${dir.replace(/\\/g, '/')}}/*.txt`, '{~,sub}/*', '{sub, /etc}/*', '{C:/Users,sub}/*', '@(/etc|sub)/*', '+(..|sub)/*', '{a,{b,/etc}}/*', '{sub,\\\\server\\share}/*']) {
+    assert.equal(ask('Glob', { pattern }).allow, false, pattern);
+    assert.equal(ask('Grep', { pattern: 'x', glob: pattern }).allow, false, pattern);
+  }
+  for (const pattern of ['**/*.{js,mjs}', 'src/{a,b}/*.txt', '*.@(md|txt)', 'docs/(draft)/*.md']) {
+    assert.equal(ask('Glob', { pattern }).allow, true, pattern);
+    assert.equal(ask('Grep', { pattern: 'x', glob: pattern }).allow, true, pattern);
+  }
   assert.equal(ask('Glob', { pattern: '*.txt' }, dir).allow, false, 'a session that somehow sits outside reads nothing');
 });
 
