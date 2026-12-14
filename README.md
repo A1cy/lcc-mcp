@@ -28,6 +28,8 @@ The server listens on `127.0.0.1` only. The tunnel is a program you already trus
 
 ## Quickstart
 
+A guided version of these steps, where you pick your system, tunnel and folder and every command fills itself in: **[a1cy.github.io/lcc-mcp](https://a1cy.github.io/lcc-mcp/)**
+
 You need Node 20 or newer and one of the three tunnel programs, installed and signed in. Claude Code is only needed for the two session tools.
 
 ```sh

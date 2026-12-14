@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install lcc-mcp · A1xAI</title>
+<meta name="description" content="Put your computer inside Claude. Install lcc-mcp in about five minutes, through a tunnel you run yourself.">
+<meta property="og:title" content="Install lcc-mcp · A1xAI">
+<meta property="og:description" content="Put your computer inside Claude. A small server on your machine, a tunnel you own, no relay in the middle.">
+<meta name="theme-color" content="#000000">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--black:#000;--white:#fff;--wine-700:#6d1f30;--wine-300:#c9627a;--panel:#0c0c0d;--panel-2:#141416;--line:#232326;--text-2:#a3a3a8;--text-3:#6f6f75;--ok:#7fd1a3;
+--f-display:"Inter Tight",Inter,system-ui,sans-serif;--f-body:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--f-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--black);color:var(--white);font:16px/1.6 var(--f-body);-webkit-font-smoothing:antialiased}
+a{color:inherit}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--wine-300);outline-offset:3px;border-radius:6px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+header.top{position:sticky;top:0;z-index:20;background:rgba(0,0,0,.78);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid var(--line)}
+.bar{display:flex;align-items:center;gap:24px;height:64px}
+.brand{font:800 20px/1 var(--f-display);letter-spacing:-.02em;text-decoration:none;display:flex;align-items:baseline;gap:2px}
+.brand i{width:7px;height:7px;border-radius:50%;background:var(--wine-300);display:inline-block;margin-left:2px}
+.brand small{font:500 13px var(--f-body);color:var(--text-3);margin-left:10px;letter-spacing:0}
+nav.links{margin-left:auto;display:flex;gap:22px;font-size:14px;color:var(--text-2)}
+nav.links a{text-decoration:none}nav.links a:hover{color:var(--white)}
+.pf{border:1px solid var(--line);padding:7px 14px;border-radius:999px;color:var(--white)!important}
+.pf:hover{border-color:var(--wine-300)}
+.progress{height:2px;background:var(--line)}.progress span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--wine-700),var(--wine-300));transition:width .5s ease}
+.hero{padding:88px 0 56px;display:grid;grid-template-columns:1.05fr 1fr;gap:56px;align-items:center}
+.eyebrow{font-size:13px;color:var(--text-2);display:flex;gap:10px;flex-wrap:wrap;margin-bottom:22px}
+.eyebrow span{border:1px solid var(--line);border-radius:999px;padding:4px 12px}
+.eyebrow span.hot{border-color:var(--wine-700);color:var(--wine-300)}
+h1{font:800 clamp(44px,7vw,84px)/.95 var(--f-display);letter-spacing:-.045em;margin:0 0 22px}
+h1 em{font-style:normal;color:var(--wine-300)}
+.lede{font-size:18px;color:var(--text-2);max-width:30em;margin:0 0 30px}
+.cta{display:flex;gap:12px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;font:600 15px var(--f-body);padding:13px 22px;border-radius:999px;text-decoration:none;border:1px solid var(--line);background:none;color:var(--white);cursor:pointer}
+.btn.fill{background:var(--wine-700);border-color:var(--wine-700)}.btn.fill:hover{background:#82263a}.btn:not(.fill):hover{border-color:var(--wine-300)}
+.term{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 40px 120px -40px rgba(109,31,48,.55)}
+.term .chrome{display:flex;gap:7px;padding:13px 16px;border-bottom:1px solid var(--line)}
+.term .chrome b{width:11px;height:11px;border-radius:50%;background:#2a2a2e}
+.term .chrome em{margin-left:auto;font:500 12px var(--f-mono);color:var(--text-3);font-style:normal}
+.term pre{margin:0;padding:20px 20px 24px;font:13.5px/1.75 var(--f-mono);min-height:286px;white-space:pre-wrap;word-break:break-all;color:var(--text-2)}
+.term .p{color:var(--wine-300)}.term .c{color:var(--white)}.term .ok{color:var(--ok)}
+.caret{display:inline-block;width:8px;height:1.1em;vertical-align:-3px;background:var(--wine-300);animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.stat{padding:26px 22px;border-right:1px solid var(--line)}.stat:last-child{border-right:0}
+.stat b{display:block;font:800 36px/1 var(--f-display);letter-spacing:-.03em}
+.stat span{font-size:13px;color:var(--text-2)}
+section{padding:72px 0 8px}
+.kicker{font:600 12px var(--f-body);letter-spacing:.14em;text-transform:uppercase;color:var(--wine-300);margin:0 0 10px}
+h2{font:800 clamp(30px,4.2vw,44px)/1.05 var(--f-display);letter-spacing:-.035em;margin:0 0 14px}
+.sub{color:var(--text-2);margin:0 0 30px;max-width:40em}
+.config{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px;display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+.config label.t{display:block;font:600 13px var(--f-body);color:var(--text-2);margin-bottom:10px}
+.seg{display:flex;background:var(--black);border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px}
+.seg button{flex:1;font:600 14px var(--f-body);color:var(--text-2);background:none;border:0;border-radius:9px;padding:10px 8px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--wine-700);color:var(--white)}
+.config input{width:100%;font:14px var(--f-mono);color:var(--white);background:var(--black);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.hint{font-size:13px;color:var(--text-3);margin-top:9px;min-height:1.4em}
+.steps{counter-reset:s;margin-top:36px;display:grid;gap:16px}
+.step{position:relative;padding-left:118px!important;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:28px 28px 26px;transition:border-color .3s}
+.step.done{border-color:var(--wine-700)}
+.num{position:absolute;left:28px;top:28px;font:800 46px/1 var(--f-display);letter-spacing:-.04em;color:var(--wine-300)}
+.step.done .num{color:var(--ok)}
+.step h3{font:700 22px/1.2 var(--f-display);letter-spacing:-.02em;margin:4px 0 4px}
+.step p{margin:0 0 14px;color:var(--text-2)}
+.step p strong{color:var(--white);font-weight:600}
+.step ol{margin:0 0 14px;padding-left:20px;color:var(--text-2)}.step ol li{margin:4px 0}
+.cmd{display:flex;align-items:center;gap:12px;background:var(--black);border:1px solid var(--line);border-radius:12px;padding:12px 12px 12px 16px;margin:0 0 12px}
+.steps>*,.daily>*,.prereq>*,.config>*{min-width:0}
+.cmd code{flex:1;min-width:0;font:14px/1.5 var(--f-mono);color:var(--white);overflow-x:auto;white-space:nowrap}
+.cmd code::before{content:"$ ";color:var(--wine-300)}.cmd.prompt code::before{content:"> ";}
+.copy{font:600 12px var(--f-body);color:var(--text-2);background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer;flex-shrink:0}
+.copy:hover{color:var(--white);border-color:var(--wine-300)}.copy.ok{color:var(--ok);border-color:var(--ok)}
+.out{font:13px/1.7 var(--f-mono);color:var(--text-3);background:var(--black);border:1px dashed var(--line);border-radius:12px;padding:12px 16px;margin:0 0 12px;white-space:pre-wrap}
+.out .k{color:var(--white)}
+.note{font-size:14px;color:var(--text-2);border-left:2px solid var(--wine-700);padding:2px 0 2px 14px;margin:0 0 14px}
+.note.warn{border-color:var(--wine-300);color:var(--white)}
+.check{display:inline-flex;align-items:center;gap:10px;font:600 14px var(--f-body);color:var(--text-2);cursor:pointer;margin-top:4px;user-select:none}
+.check input{appearance:none;width:20px;height:20px;border:1.5px solid var(--text-3);border-radius:6px;display:grid;place-content:center;margin:0;cursor:pointer}
+.check input:checked{background:var(--ok);border-color:var(--ok)}
+.check input:checked::after{content:"";width:10px;height:6px;border:2px solid #000;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.prereq{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 14px}
+.pr{background:var(--black);border:1px solid var(--line);border-radius:14px;padding:16px}
+.pr b{display:block;font:700 15px var(--f-display);margin-bottom:4px}.pr span{font-size:13.5px;color:var(--text-2)}
+.pr a{color:var(--wine-300);text-decoration:none}.pr a:hover{text-decoration:underline}
+.finish{display:none;margin-top:16px;border-radius:20px;padding:26px 28px;background:linear-gradient(120deg,var(--wine-700),#2a0b13);font:700 22px/1.3 var(--f-display)}
+.finish.show{display:block}.finish span{display:block;font:400 15px var(--f-body);color:#f0d6dc;margin-top:6px}
+.daily{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.card .cmd{margin:0 0 10px}.card p{margin:0;font-size:14px;color:var(--text-2)}
+.safe{margin-top:72px;display:grid;grid-template-columns:1.2fr 1fr;gap:28px;align-items:center;border:1px solid var(--line);border-radius:24px;padding:34px;background:radial-gradient(120% 140% at 100% 0%,rgba(109,31,48,.35),transparent 55%),var(--panel)}
+.safe ul{margin:0;padding:0;list-style:none;display:grid;gap:10px;color:var(--text-2);font-size:15px}
+.safe li::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--wine-300);margin-right:12px;vertical-align:2px}
+footer{margin-top:88px;border-top:1px solid var(--line);padding:44px 0 56px}
+.foot{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}
+.foot .big{font:800 clamp(34px,5vw,56px)/1 var(--f-display);letter-spacing:-.04em;text-decoration:none}
+.foot .big i{color:var(--wine-300);font-style:normal}
+.foot .meta{font-size:14px;color:var(--text-3);display:flex;gap:18px;flex-wrap:wrap}.foot .meta a{text-decoration:none;color:var(--text-2)}.foot .meta a:hover{color:var(--white)}
+.reveal{opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s ease}.reveal.in{opacity:1;transform:none}
+@media (max-width:900px){.hero{grid-template-columns:1fr;padding-top:56px;gap:36px}.config,.prereq,.daily,.safe{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.stat:nth-child(2){border-right:0}.stat:nth-child(-n+2){border-bottom:1px solid var(--line)}nav.links a:not(.pf){display:none}}
+@media (max-width:560px){.wrap{padding:0 18px}.step{padding:22px!important}.num{position:static;font-size:36px;margin-bottom:8px}.brand small{display:none}.term pre{min-height:250px;font-size:12.5px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}html{scroll-behavior:auto}.reveal{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="https://a1xai.vercel.app" aria-label="A1xAI portfolio">A1xAI<i></i><small>lcc-mcp</small></a>
+    <nav class="links" aria-label="Sections">
+      <a href="#setup">Install</a><a href="#daily">Day to day</a><a href="https://github.com/A1cy/lcc-mcp">GitHub</a>
+      <a class="pf" href="https://a1xai.vercel.app">Portfolio ↗</a>
+    </nav>
+  </div>
+  <div class="progress" aria-hidden="true"><span id="bar"></span></div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div>
+      <div class="eyebrow"><span class="hot">v0.1.0</span><span>Open source, MIT</span><span>by A1xAI</span></div>
+      <h1>Put your computer <em>inside Claude.</em></h1>
+      <p class="lede">lcc-mcp is a small server on your machine that Claude reaches through a tunnel you run yourself. No relay in the middle. Your files stay on your disk. Setup takes about five minutes.</p>
+      <div class="cta"><a class="btn fill" href="#setup">Start the setup</a><a class="btn" href="https://github.com/A1cy/lcc-mcp/blob/main/SECURITY.md">How it stays safe</a></div>
+    </div>
+    <div class="term" aria-label="Example install session">
+      <div class="chrome"><b></b><b></b><b></b><em id="termTitle">Terminal</em></div>
+      <pre id="typed" aria-live="off"></pre>
+    </div>
+  </div>
+
+  <div class="stats reveal">
+    <div class="stat"><b>34 s</b><span>from init to ready, on a clean machine</span></div>
+    <div class="stat"><b>18 / 18</b><span>attack checks pass in lcc-mcp canary</span></div>
+    <div class="stat"><b>4</b><span>systems tested on every change: Linux, WSL, macOS, Windows</span></div>
+    <div class="stat"><b>0</b><span>servers of mine your calls pass through</span></div>
+  </div>
+
+  <section id="setup">
+    <p class="kicker">Make it yours</p>
+    <h2>Pick your setup. Every command below follows.</h2>
+    <p class="sub">Your picks stay in this browser, so you can close the page and come back.</p>
+    <div class="config reveal">
+      <div><label class="t" id="osL">Your computer</label>
+        <div class="seg" role="group" aria-labelledby="osL" data-k="os">
+          <button data-v="mac">macOS</button><button data-v="win">Windows</button><button data-v="linux">Linux</button></div>
+        <div class="hint" id="osHint"></div></div>
+      <div><label class="t" id="tuL">Your tunnel</label>
+        <div class="seg" role="group" aria-labelledby="tuL" data-k="tunnel">
+          <button data-v="ngrok">ngrok</button><button data-v="tailscale">Tailscale</button><button data-v="cloudflare">Cloudflare</button></div>
+        <div class="hint" id="tuHint"></div></div>
+      <div><label class="t" for="folder">The folder Claude may read</label>
+        <input id="folder" spellcheck="false" autocomplete="off" value="~/projects">
+        <div class="hint">Claude reads nothing outside it. Not your whole home folder.</div></div>
+    </div>
+
+    <div class="steps">
+      <article class="step reveal" data-step="0">
+        <div class="num">01</div>
+        <h3>Get the three things it needs</h3>
+        <div class="prereq">
+          <div class="pr"><b>Node 20 or newer</b><span>Check with <code>node -v</code>. Get it at <a href="https://nodejs.org/en/download">nodejs.org</a>.</span></div>
+          <div class="pr" id="tunnelCard"></div>
+          <div class="pr"><b>A Claude plan with connectors</b><span>Custom connectors live in Claude's Settings. Claude Code is optional, for the session tools.</span></div>
+        </div>
+        <div id="tunnelCmd"></div>
+        <label class="check"><input type="checkbox"> I have all three</label>
+      </article>
+
+      <article class="step reveal" data-step="1">
+        <div class="num">02</div>
+        <h3>Install</h3>
+        <p>Open <strong class="termName">Terminal</strong> and run:</p>
+        <div class="cmd"><code id="installCmd"></code><button class="copy">Copy</button></div>
+        <p class="note" id="winTip" hidden>If PowerShell says running scripts is disabled, type <strong>lcc-mcp.cmd</strong> wherever this page says lcc-mcp.</p>
+        <label class="check"><input type="checkbox"> Installed</label>
+      </article>
+
+      <article class="step reveal" data-step="2">
+        <div class="num">03</div>
+        <h3>Set it up</h3>
+        <p>One line. It starts the service and the tunnel, then prints your connector URL and owner key.</p>
+        <div class="cmd"><code id="initCmd"></code><button class="copy">Copy</button></div>
+        <div class="out">...
+<span class="k">Connector URL:</span> <span id="sampleUrl"></span>
+<span class="k">Owner key:</span> ••••••••••••••••
+The owner key is shown this one time. Only its hash is stored.
+Ready in 34.3 s.</div>
+        <p class="note warn">Copy the owner key now. It is shown once and works like a password.</p>
+        <label class="check"><input type="checkbox"> I have the URL and the key</label>
+      </article>
+
+      <article class="step reveal" data-step="3">
+        <div class="num">04</div>
+        <h3>Connect Claude</h3>
+        <ol>
+          <li>In Claude, open <strong>Settings</strong>, then <strong>Connectors</strong>, and add a custom connector.</li>
+          <li>Paste the connector URL.</li>
+          <li>A sign in page opens. Paste the owner key there.</li>
+          <li>Leave the tools on <strong>Needs approval</strong> until you trust the setup.</li>
+        </ol>
+        <p class="note warn">Type the owner key only on that sign in page. Never into a link someone sent you.</p>
+        <label class="check"><input type="checkbox"> Connected</label>
+      </article>
+
+      <article class="step reveal" data-step="4">
+        <div class="num">05</div>
+        <h3>Ask, then check</h3>
+        <p>Ask Claude something only your computer can answer:</p>
+        <div class="cmd prompt"><code>List the folder you can read on my computer and tell me what is in it.</code><button class="copy">Copy</button></div>
+        <p>Then check from your side. <strong>doctor</strong> prints a fix for anything broken. <strong>canary</strong> runs the attack checks.</p>
+        <div class="cmd"><code>lcc-mcp doctor</code><button class="copy">Copy</button></div>
+        <div class="cmd"><code>lcc-mcp canary</code><button class="copy">Copy</button></div>
+        <div class="out"><span class="k">18 passed, 0 note(s), 0 failed.</span></div>
+        <label class="check"><input type="checkbox"> Claude answered and canary passed</label>
+      </article>
+    </div>
+    <div class="finish" id="finish" role="status">You're in. Claude can reach your computer now.<span>Ask it to read your logs, explain a repo, or start a Claude Code session on your machine. Built by A1xAI.</span></div>
+  </section>
+
+  <section id="daily">
+    <p class="kicker">Day to day</p>
+    <h2>Four commands keep you in charge.</h2>
+    <p class="sub">Every call Claude makes is one line in an audit log on your disk.</p>
+    <div class="daily">
+      <div class="card reveal"><div class="cmd"><code>lcc-mcp off</code><button class="copy">Copy</button></div><p>Refuse every call from Claude, from the next one. <code>lcc-mcp on</code> lets them back in.</p></div>
+      <div class="card reveal"><div class="cmd"><code>lcc-mcp rotate</code><button class="copy">Copy</button></div><p>A new owner key, and every old token dropped. Use it if a key leaked.</p></div>
+      <div class="card reveal"><div class="cmd"><code>lcc-mcp uninstall --yes</code><button class="copy">Copy</button></div><p>Removes the service, the config, the keys and the logs. Then remove the connector in Claude.</p></div>
+    </div>
+
+    <div class="safe reveal">
+      <div><p class="kicker">Safe by default</p><h2>The shell is off until you turn it on.</h2>
+        <p class="sub" style="margin:0">Read the security page before you do. It says what is proven, and what is not.</p>
+        <p style="margin:20px 0 0"><a class="btn" href="https://github.com/A1cy/lcc-mcp/blob/main/SECURITY.md">Read SECURITY.md</a></p></div>
+      <ul>
+        <li>The server listens on 127.0.0.1 only</li>
+        <li>OAuth is the only way in. 5 wrong keys lock an address for 15 minutes</li>
+        <li>Sessions read only inside your shared folders</li>
+        <li>Keys and tokens are stored as hashes</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div><p class="kicker" style="margin-bottom:12px">Built by</p><a class="big" href="https://a1xai.vercel.app">A1xAI<i>.</i></a></div>
+    <div class="meta"><a href="https://a1xai.vercel.app">Portfolio ↗</a><a href="https://github.com/A1cy">GitHub</a><a href="https://github.com/A1cy/lcc-mcp">Source</a><a href="https://github.com/A1cy/lcc-mcp/blob/main/LICENSE">MIT license</a></div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const install = 'npm install -g lcc-mcp';
+  const TUNNELS = {
+    ngrok: { url: 'https://<name>.ngrok-free.app/mcp', hint: 'Easiest start. Free addresses change when ngrok restarts.',
+      card: '<b>ngrok, free account</b><span>Install from <a href="https://ngrok.com/download">ngrok.com/download</a>, sign up, then add your token once:</span>',
+      cmd: 'ngrok config add-authtoken <your-token>' },
+    tailscale: { url: 'https://<host>.ts.net/mcp', hint: 'Your address stays the same after a restart.',
+      card: '<b>Tailscale, signed in</b><span>Install from <a href="https://tailscale.com/download">tailscale.com/download</a>, then sign in:</span>',
+      cmd: 'tailscale up' },
+    cloudflare: { url: 'https://<random>.trycloudflare.com/mcp', hint: 'No account. A new address each time it starts.',
+      card: '<b>cloudflared, no account</b><span>Install it from <a href="https://github.com/cloudflare/cloudflared/releases">the cloudflared releases</a>. Nothing to sign in to.</span>',
+      cmd: '' }
+  };
+  const OS = { mac: ['Terminal', 'Tested in CI on every change.'], win: ['PowerShell', 'Tested in CI on every change.'], linux: ['a terminal', 'Also works inside WSL.'] };
+  const ua = navigator.userAgent;
+  const guess = /Windows/.test(ua) ? 'win' : /Mac/.test(ua) ? 'mac' : 'linux';
+  let st = { os: guess, tunnel: 'ngrok', folder: '~/projects', done: [] };
+  try { st = Object.assign(st, JSON.parse(localStorage.getItem('lcc-install') || '{}')); } catch (e) {}
+  const save = () => { try { localStorage.setItem('lcc-install', JSON.stringify(st)); } catch (e) {} };
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const folderArg = () => { const f = (st.folder || '~/projects').trim() || '~/projects'; return /[\s'"]/.test(f) ? '"' + f.replace(/"/g, '') + '"' : f; };
+  const initCmd = () => 'lcc-mcp init --yes --tunnel ' + st.tunnel + ' --root ' + folderArg();
+
+  function render() {
+    document.querySelectorAll('.seg').forEach((g) => g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(st[g.dataset.k] === b.dataset.v))));
+    const t = TUNNELS[st.tunnel];
+    $('#tuHint').textContent = t.hint;
+    $('#osHint').textContent = OS[st.os][1];
+    $('#tunnelCard').innerHTML = t.card;
+    $('#tunnelCmd').innerHTML = t.cmd ? '<div class="cmd"><code>' + esc(t.cmd) + '</code><button class="copy">Copy</button></div>' : '';
+    $('#installCmd').textContent = install;
+    $('#initCmd').textContent = initCmd();
+    $('#sampleUrl').textContent = t.url;
+    $('#winTip').hidden = st.os !== 'win';
+    document.querySelectorAll('.termName').forEach((n) => { n.textContent = OS[st.os][0]; });
+    $('#termTitle').textContent = st.os === 'win' ? 'PowerShell' : 'Terminal';
+    document.querySelectorAll('.step').forEach((s) => {
+      const on = st.done.includes(Number(s.dataset.step));
+      s.classList.toggle('done', on); s.querySelector('.check input').checked = on;
+    });
+    $('#bar').style.width = (st.done.length / 5 * 100) + '%';
+    $('#finish').classList.toggle('show', st.done.length === 5);
+  }
+
+  document.querySelectorAll('.seg').forEach((g) => g.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    st[g.dataset.k] = b.dataset.v; save(); render(); if (g.dataset.k === 'tunnel') type();
+  }));
+  const fi = $('#folder'); fi.value = st.folder;
+  fi.addEventListener('input', () => { st.folder = fi.value; save(); render(); });
+  document.querySelectorAll('.step .check input').forEach((c) => c.addEventListener('change', () => {
+    const n = Number(c.closest('.step').dataset.step);
+    st.done = c.checked ? [...new Set([...st.done, n])] : st.done.filter((x) => x !== n); save(); render();
+  }));
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('.copy'); if (!b) return;
+    const text = b.parentElement.querySelector('code').textContent;
+    try { await navigator.clipboard.writeText(text); } catch (err) {
+      const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    b.textContent = 'Copied'; b.classList.add('ok'); setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('ok'); }, 1400);
+  });
+
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let run = 0;
+  function script() {
+    return [
+      ['c', install], ['o', 'added 1 package'],
+      ['c', initCmd()], ['o', 'Shared folders: ' + (st.folder || '~/projects')], ['o', 'Shell tool: off'],
+      ['k', 'Connector URL: ' + TUNNELS[st.tunnel].url], ['k', 'Owner key: ••••••••••••••••'], ['g', 'Ready in 34.3 s.'],
+      ['c', 'lcc-mcp canary'], ['g', '18 passed, 0 note(s), 0 failed.']
+    ];
+  }
+  async function type() {
+    const id = ++run, pre = $('#typed'), lines = script();
+    const html = (l) => l[0] === 'c' ? '<span class="p">$ </span><span class="c">' + esc(l[1]) + '</span>' : l[0] === 'g' ? '<span class="ok">' + esc(l[1]) + '</span>' : l[0] === 'k' ? '<span class="c">' + esc(l[1]) + '</span>' : esc(l[1]);
+    if (still) { pre.innerHTML = lines.map(html).join('\n'); return; }
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let done = '';
+    for (const l of lines) {
+      if (id !== run) return;
+      if (l[0] === 'c') {
+        for (let i = 1; i <= l[1].length; i++) {
+          if (id !== run) return;
+          pre.innerHTML = done + '<span class="p">$ </span><span class="c">' + esc(l[1].slice(0, i)) + '</span><span class="caret"></span>';
+          await wait(18 + Math.random() * 30);
+        }
+        await wait(320);
+      } else await wait(170);
+      done += html(l) + '\n'; pre.innerHTML = done + '<span class="caret"></span>';
+    }
+  }
+
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .12 }) : null;
+  document.querySelectorAll('.reveal').forEach((el) => io ? io.observe(el) : el.classList.add('in'));
+
+  render(); type();
+})();
+</script>
+</body>
+</html>
