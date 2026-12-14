@@ -1,0 +1,155 @@
+// @ts-check
+// The real thing over HTTP: sign in the way Claude does, then speak MCP.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { callTool, listTools, signIn } from '../src/oauth-client.mjs';
+import { LOCK_AFTER_FAILS } from '../src/auth.mjs';
+import { startServer } from './helpers.mjs';
+
+/** @param {string} file */
+function logLines(file) {
+  return readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+}
+
+test('no token: 401 with a resource_metadata pointer', async () => {
+  const s = await startServer();
+  try {
+    const res = await fetch(`${s.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(res.status, 401);
+    assert.match(res.headers.get('www-authenticate') || '', /resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource"/);
+  } finally {
+    await s.close();
+  }
+});
+
+test('full sign in, then tools/list shows read_file and status, and both answer', async () => {
+  const s = await startServer();
+  try {
+    writeFileSync(join(s.root, 'note.txt'), 'from the shared folder\n');
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    const opts = { base: s.base, token: accessToken };
+    const { serverInfo, tools } = await listTools(opts);
+    assert.equal(serverInfo.name, 'lcc-mcp');
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['read_file', 'status']);
+    const file = await callTool(opts, 'read_file', { path: 'note.txt' });
+    assert.equal(file.isError, false);
+    assert.equal(file.data.content, 'from the shared folder\n');
+    const status = await callTool(opts, 'status');
+    assert.equal(status.isError, false);
+    assert.equal(status.data.name, 'lcc-mcp');
+    assert.equal(status.data.shell.enabled, false);
+    assert.ok(status.data.system.cpus > 0);
+    assert.equal('error' in status.data, false);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a refusal comes back as a tool error that names the reason', async () => {
+  const s = await startServer();
+  try {
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    const r = await callTool({ base: s.base, token: accessToken }, 'read_file', { path: join(s.paths.stateDir, 'owner.json') });
+    assert.equal(r.isError, true);
+    assert.equal(r.data.refused, 'fence');
+  } finally {
+    await s.close();
+  }
+});
+
+test('there is no key in URL path', async () => {
+  const s = await startServer();
+  try {
+    for (const p of [`/k/${encodeURIComponent(s.ownerKey)}/mcp`, `/${encodeURIComponent(s.ownerKey)}/mcp`, `/mcp?key=${encodeURIComponent(s.ownerKey)}`]) {
+      const res = await fetch(`${s.base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      assert.ok(res.status === 404 || res.status === 401, `${p} gave ${res.status}`);
+    }
+    const res = await fetch(`${s.base}/k/${encodeURIComponent(s.ownerKey)}/mcp`, { method: 'POST', body: '{}' });
+    assert.equal(res.status, 404);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a wrong owner key fails sign in, and repeated wrong keys lock out the right one', async () => {
+  const s = await startServer();
+  try {
+    for (let i = 0; i < LOCK_AFTER_FAILS; i++) {
+      await assert.rejects(signIn({ base: s.base, ownerKey: 'lcc_wrong' }), /consent form answered (401|429)/);
+    }
+    await assert.rejects(signIn({ base: s.base, ownerKey: s.ownerKey }), /consent form answered 429/);
+  } finally {
+    await s.close();
+  }
+});
+
+test('the audit log gets one line per tool call with time, tool and outcome', async () => {
+  const s = await startServer();
+  try {
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    const opts = { base: s.base, token: accessToken };
+    await callTool(opts, 'status');
+    await callTool(opts, 'read_file', { path: '.' });
+    await callTool(opts, 'read_file', { path: '/definitely/outside' });
+    const calls = logLines(s.paths.callsLog).filter((l) => l.tool);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls.map((c) => [c.tool, c.ok]), [['status', true], ['read_file', true], ['read_file', false]]);
+    assert.equal(calls[2].refused, 'fence');
+    for (const c of calls) assert.match(c.ts, /^\d{4}-\d\d-\d\dT/);
+  } finally {
+    await s.close();
+  }
+});
+
+test('the off switch refuses everything except /health, and on brings it back', async () => {
+  const s = await startServer();
+  try {
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    const opts = { base: s.base, token: accessToken };
+    s.store.setOff(true);
+    await assert.rejects(callTool(opts, 'status'), /answered 503/);
+    const meta = await fetch(`${s.base}/.well-known/oauth-authorization-server`);
+    assert.equal(meta.status, 503);
+    const health = await fetch(`${s.base}/health`);
+    assert.equal(health.status, 200);
+    assert.equal((/** @type {any} */ (await health.json())).off, true);
+    s.store.setOff(false);
+    assert.equal((await callTool(opts, 'status')).isError, false);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a public address with a path prefix works with and without the prefix stripped', async () => {
+  const box = (await import('./helpers.mjs')).sandbox();
+  const s = await startServer({ box });
+  await s.close();
+  const { createApp, listen } = await import('../src/server.mjs');
+  const { parseConfig } = await import('../src/config.mjs');
+  const config = parseConfig({ publicBase: `http://127.0.0.1:${s.port}/lcc`, port: s.port, roots: [box.root] });
+  const app = createApp({ store: box.store, config, version: 't' });
+  await listen(app.server, s.port);
+  try {
+    const { accessToken } = await signIn({ base: `http://127.0.0.1:${s.port}/lcc`, ownerKey: s.ownerKey });
+    assert.equal((await callTool({ base: `http://127.0.0.1:${s.port}/lcc`, token: accessToken }, 'status')).isError, false);
+    assert.equal((await callTool({ base: `http://127.0.0.1:${s.port}`, token: accessToken }, 'status')).isError, false);
+  } finally {
+    await new Promise((r) => app.server.close(() => r(undefined)));
+  }
+});
+
+test('GET /mcp is refused, unknown paths are 404, an oversized body is not accepted', async () => {
+  const s = await startServer();
+  try {
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    const get = await fetch(`${s.base}/mcp`, { headers: { authorization: `Bearer ${accessToken}` } });
+    assert.equal(get.status, 405);
+    assert.equal((await fetch(`${s.base}/nope`)).status, 404);
+    const big = await fetch(`${s.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(2_100_000) }).catch(() => null);
+    assert.ok(big === null || big.status >= 400);
+  } finally {
+    await s.close();
+  }
+});

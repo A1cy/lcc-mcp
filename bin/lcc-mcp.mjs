@@ -10,7 +10,9 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
  * stay instant.
  * @type {Record<string, { summary: string, load: () => Promise<{ run: (args: string[]) => Promise<number> | number }> }>}
  */
-const COMMANDS = {};
+const COMMANDS = {
+  serve: { summary: 'Run the server in the foreground', load: () => import('../src/cli/serve.mjs') },
+};
 
 function help() {
   const lines = [

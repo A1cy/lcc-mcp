@@ -1,0 +1,284 @@
+// @ts-check
+// A small OAuth 2.1 authorization server for exactly one person: the owner of this machine.
+//
+// The flow Claude's connector runs: 401 with a resource_metadata pointer, then server metadata,
+// dynamic client registration, /authorize (the owner pastes the owner key on the consent page) and
+// /token with PKCE S256. There is no other way in: no key in the URL, no static header.
+import { createHash } from 'node:crypto';
+import { rand, safeEqual, sha } from './store.mjs';
+
+const ACCESS_TTL = 3600;
+const REFRESH_TTL = 90 * 24 * 3600;
+const CODE_TTL = 300;
+const MAX_CLIENTS = 100;
+export const LOCK_AFTER_FAILS = 5;
+export const LOCK_SECONDS = 15 * 60;
+export const SCOPE = 'lcc';
+
+/** @typedef {Record<string, string | undefined>} Params */
+/** @typedef {{ status: number, json: Record<string, unknown> }} JsonReply */
+/** @typedef {{ access: Record<string, { client_id: string, exp: number }>, refresh: Record<string, { client_id: string, exp: number }> }} Tokens */
+/** @typedef {Record<string, { redirect_uris: string[], name: string, created: number }>} Clients */
+/** @typedef {ReturnType<typeof createAuth>} Auth */
+
+/**
+ * Only Claude's own callback and loopback addresses may receive a code.
+ * @param {unknown} uri
+ */
+export function redirectAllowed(uri) {
+  try {
+    const u = new URL(String(uri));
+    if (u.protocol === 'https:' && ['claude.ai', 'claude.com'].includes(u.hostname) && u.pathname === '/api/mcp/auth_callback') return true;
+    if (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** @param {unknown} s */
+function esc(s) {
+  /** @type {Record<string, string>} */
+  const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(s).replace(/[&<>"']/g, (c) => map[c]);
+}
+
+/**
+ * @param {object} deps
+ * @param {import('./store.mjs').Store} deps.store
+ * @param {string} deps.publicBase   the public address with no trailing slash
+ * @param {() => number} [deps.now]  seconds since the epoch, replaceable in tests
+ */
+export function createAuth({ store, publicBase, now = () => Math.floor(Date.now() / 1000) }) {
+  const base = publicBase.replace(/\/+$/, '');
+  const resource = `${base}/mcp`;
+
+  function protectedResourceMetadata() {
+    return {
+      resource,
+      authorization_servers: [base],
+      bearer_methods_supported: ['header'],
+      scopes_supported: [SCOPE],
+      resource_name: 'lcc-mcp',
+    };
+  }
+
+  function authServerMetadata() {
+    return {
+      issuer: base,
+      authorization_endpoint: `${base}/authorize`,
+      token_endpoint: `${base}/token`,
+      registration_endpoint: `${base}/register`,
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none'],
+      scopes_supported: [SCOPE],
+    };
+  }
+
+  /**
+   * Dynamic client registration. Open to the internet by design, so the list is capped.
+   * @param {Record<string, unknown>} body
+   * @returns {JsonReply}
+   */
+  function register(body) {
+    const uris = Array.isArray(body?.redirect_uris) ? body.redirect_uris.map(String) : [];
+    if (!uris.length || !uris.every(redirectAllowed)) {
+      return {
+        status: 400,
+        json: { error: 'invalid_redirect_uri', error_description: 'only the Claude callback or a loopback redirect is accepted' },
+      };
+    }
+    const clients = store.readJson('clients.json', /** @type {Clients} */ ({}));
+    const ids = Object.keys(clients);
+    if (ids.length >= MAX_CLIENTS) {
+      const tokens = store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
+      const live = new Set([...Object.values(tokens.access), ...Object.values(tokens.refresh)].map((t) => t.client_id));
+      const idle = ids.filter((id) => !live.has(id)).sort((a, b) => clients[a].created - clients[b].created);
+      for (const id of idle.slice(0, Math.max(1, ids.length - MAX_CLIENTS + 1))) delete clients[id];
+      if (Object.keys(clients).length >= MAX_CLIENTS) {
+        return { status: 429, json: { error: 'too_many_clients', error_description: 'the client list is full' } };
+      }
+    }
+    const client_id = rand(16);
+    const name = String(body.client_name || '').slice(0, 80);
+    clients[client_id] = { redirect_uris: uris, name, created: now() };
+    store.writeJson('clients.json', clients);
+    return {
+      status: 201,
+      json: {
+        client_id,
+        client_id_issued_at: now(),
+        redirect_uris: uris,
+        token_endpoint_auth_method: 'none',
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        client_name: name,
+      },
+    };
+  }
+
+  /** @param {string | undefined} id */
+  function clientLabel(id) {
+    const c = store.readJson('clients.json', /** @type {Clients} */ ({}))[id || ''];
+    if (!c) return 'unknown client';
+    const when = new Date(c.created * 1000).toISOString().slice(0, 16).replace('T', ' ');
+    return `${c.name || 'unnamed'} (registered ${when} UTC)`;
+  }
+
+  /** @param {string | undefined} uri */
+  function redirectLabel(uri) {
+    try {
+      const u = new URL(String(uri));
+      return u.host + u.pathname;
+    } catch {
+      return 'invalid';
+    }
+  }
+
+  /**
+   * @param {Params} params
+   * @param {string} [error]
+   */
+  function consentPage(params, error = '') {
+    const hidden = ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource', 'response_type']
+      .map((k) => `<input type="hidden" name="${k}" value="${esc(params[k] || '')}">`)
+      .join('');
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>lcc-mcp</title>
+<style>body{background:#0b0b0d;color:#e4e4e7;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}
+form{background:#111113;border:1px solid #27272a;border-radius:14px;padding:24px;width:min(380px,90vw)}
+input[type=password]{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #27272a;background:#0b0b0d;color:#e4e4e7;margin:12px 0}
+button{width:100%;padding:12px;border:0;border-radius:10px;background:#e4e4e7;color:#0b0b0d;font-weight:600;cursor:pointer}.e{color:#f87171}p{line-height:1.45}</style></head>
+<body><form method="post" action="${esc(base)}/authorize"><b>Connect Claude to this computer</b>
+<p>Client: <b>${esc(clientLabel(params.client_id))}</b><br>Returns to: <b>${esc(redirectLabel(params.redirect_uri))}</b></p>
+<p>Allow only if you started this yourself from Claude. Paste the owner key that <code>lcc-mcp init</code> printed.</p>${error ? `<p class="e">${esc(error)}</p>` : ''}
+${hidden}<input type="password" name="owner_key" autocomplete="off" autofocus><button>Allow</button></form></body></html>`;
+  }
+
+  /**
+   * @param {Params} params
+   * @returns {string} empty when the request is acceptable
+   */
+  function validateAuthorize(params) {
+    const clients = store.readJson('clients.json', /** @type {Clients} */ ({}));
+    const c = clients[params.client_id || ''];
+    if (!c) return 'unknown client_id';
+    if (!c.redirect_uris.includes(params.redirect_uri || '')) return 'redirect_uri not registered';
+    if (params.code_challenge_method !== 'S256' || !params.code_challenge) return 'PKCE S256 required';
+    return '';
+  }
+
+  /** Seconds left on the sign in lock, or 0. */
+  function lockedFor() {
+    const lock = store.readJson('lock.json', { fails: 0, until: 0 });
+    return lock.until > now() ? lock.until - now() : 0;
+  }
+
+  /**
+   * The owner pressed Allow. A wrong key counts toward the lock, and while the lock is on even the
+   * right key is refused, so guessing gains nothing by continuing.
+   * @param {Params} params
+   * @returns {{ redirect: string } | { error: string, locked?: boolean }}
+   */
+  function approve(params) {
+    const wait = lockedFor();
+    if (wait > 0) {
+      return { error: `Too many wrong keys. Sign in is locked for ${Math.ceil(wait / 60)} more minute(s).`, locked: true };
+    }
+    if (!store.checkOwnerKey(params.owner_key || '')) {
+      const lock = store.readJson('lock.json', { fails: 0, until: 0 });
+      const fails = lock.fails + 1;
+      if (fails >= LOCK_AFTER_FAILS) {
+        store.writeJson('lock.json', { fails: 0, until: now() + LOCK_SECONDS });
+        return { error: `Too many wrong keys. Sign in is locked for ${LOCK_SECONDS / 60} minutes.`, locked: true };
+      }
+      store.writeJson('lock.json', { fails, until: 0 });
+      return { error: `Wrong owner key. ${LOCK_AFTER_FAILS - fails} more before sign in locks.` };
+    }
+    store.writeJson('lock.json', { fails: 0, until: 0 });
+    const codes = store.readJson('codes.json', /** @type {Record<string, { client_id: string, redirect_uri: string, challenge: string, exp: number }>} */ ({}));
+    for (const [h, c] of Object.entries(codes)) if (c.exp < now()) delete codes[h];
+    const code = rand(24);
+    codes[sha(code)] = {
+      client_id: params.client_id || '',
+      redirect_uri: params.redirect_uri || '',
+      challenge: params.code_challenge || '',
+      exp: now() + CODE_TTL,
+    };
+    store.writeJson('codes.json', codes);
+    const u = new URL(params.redirect_uri || '');
+    u.searchParams.set('code', code);
+    if (params.state) u.searchParams.set('state', params.state);
+    return { redirect: u.toString() };
+  }
+
+  /** @param {string} client_id */
+  function issue(client_id) {
+    const tokens = store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
+    const access = rand(32);
+    const refresh = rand(32);
+    const t = now();
+    for (const kind of /** @type {const} */ (['access', 'refresh'])) {
+      for (const [h, v] of Object.entries(tokens[kind])) if (v.exp < t) delete tokens[kind][h];
+    }
+    tokens.access[sha(access)] = { client_id, exp: t + ACCESS_TTL };
+    tokens.refresh[sha(refresh)] = { client_id, exp: t + REFRESH_TTL };
+    store.writeJson('tokens.json', tokens);
+    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope: SCOPE };
+  }
+
+  /**
+   * @param {Params} form
+   * @returns {JsonReply}
+   */
+  function token(form) {
+    /** @type {(error: string, error_description: string) => JsonReply} */
+    const bad = (error, error_description) => ({ status: 400, json: { error, error_description } });
+    if (form.grant_type === 'authorization_code') {
+      const codes = store.readJson('codes.json', /** @type {Record<string, { client_id: string, redirect_uri: string, challenge: string, exp: number }>} */ ({}));
+      const h = sha(form.code || '');
+      const c = codes[h];
+      delete codes[h];
+      store.writeJson('codes.json', codes);
+      if (!c || c.exp < now()) return bad('invalid_grant', 'code unknown or expired');
+      if (c.client_id !== form.client_id || c.redirect_uri !== form.redirect_uri) return bad('invalid_grant', 'client or redirect mismatch');
+      const challenge = createHash('sha256').update(String(form.code_verifier || '')).digest('base64url');
+      if (!safeEqual(challenge, c.challenge)) return bad('invalid_grant', 'PKCE verification failed');
+      return { status: 200, json: issue(c.client_id) };
+    }
+    if (form.grant_type === 'refresh_token') {
+      const tokens = store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
+      const h = sha(form.refresh_token || '');
+      const r = tokens.refresh[h];
+      if (!r || r.exp < now()) return bad('invalid_grant', 'refresh token unknown or expired');
+      delete tokens.refresh[h];
+      store.writeJson('tokens.json', tokens);
+      return { status: 200, json: issue(r.client_id) };
+    }
+    return bad('unsupported_grant_type', String(form.grant_type));
+  }
+
+  /** @param {string | undefined} header */
+  function checkBearer(header) {
+    const m = /^Bearer\s+(.+)$/i.exec(header || '');
+    if (!m) return false;
+    const tokens = store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
+    const a = tokens.access[sha(m[1].trim())];
+    return Boolean(a && a.exp >= now());
+  }
+
+  return {
+    base,
+    resource,
+    protectedResourceMetadata,
+    authServerMetadata,
+    register,
+    consentPage,
+    validateAuthorize,
+    approve,
+    lockedFor,
+    token,
+    checkBearer,
+  };
+}

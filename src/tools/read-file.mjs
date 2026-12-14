@@ -1,0 +1,116 @@
+// @ts-check
+// read_file: read a text file or list a folder, inside the folders the owner chose and nowhere else.
+import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { expandHome, isInside } from '../paths.mjs';
+import { checkRules } from '../rules.mjs';
+
+const DEFAULT_BYTES = 200_000;
+const MAX_BYTES = 1_000_000;
+const MAX_ENTRIES = 500;
+
+/** @param {string} p */
+function real(p) {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/**
+ * Resolve a requested path and decide whether it may be read. Symlinks are followed first, so a link
+ * inside a root that points outside it is refused.
+ * @param {string} input
+ * @param {string[]} roots     as written in the config
+ * @param {string[]} denied    folders that are never readable: the bridge's own config and state
+ * @returns {{ ok: true, path: string } | { ok: false, reason: string }}
+ */
+export function resolveAllowed(input, roots, denied) {
+  if (!roots.length) return { ok: false, reason: 'No folders are shared. Add one to "roots" in the lcc-mcp config file.' };
+  const rootPaths = roots.map((r) => real(path.resolve(expandHome(r))));
+  const expanded = expandHome(String(input || '').trim());
+  const lexical = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(rootPaths[0], expanded);
+  const deniedPaths = denied.map((d) => real(d));
+  const outside = `That path is outside the shared folders (${roots.join(', ')}).`;
+
+  // Check the path as written first, so a refusal never reveals whether something exists elsewhere.
+  if (deniedPaths.some((d) => isInside(d, lexical)) || denied.some((d) => isInside(path.resolve(d), lexical))) {
+    return { ok: false, reason: "That path is inside lcc-mcp's own folder, which is never readable through the bridge." };
+  }
+  const lexicalRoots = roots.map((r) => path.resolve(expandHome(r)));
+  if (![...rootPaths, ...lexicalRoots].some((r) => isInside(r, lexical))) return { ok: false, reason: outside };
+  if (!existsSync(lexical)) return { ok: false, reason: 'No such file or folder.' };
+
+  const target = realpathSync(lexical);
+  if (deniedPaths.some((d) => isInside(d, target))) {
+    return { ok: false, reason: "That path leads into lcc-mcp's own folder, which is never readable through the bridge." };
+  }
+  if (!rootPaths.some((r) => isInside(r, target))) return { ok: false, reason: outside };
+  return { ok: true, path: target };
+}
+
+/**
+ * @param {string} file
+ * @param {number} maxBytes
+ */
+function readHead(file, maxBytes) {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const n = readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, n);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * @param {import('../config.mjs').Config} config
+ * @param {import('../paths.mjs').AppPaths} paths
+ * @returns {import('./index.mjs').Tool}
+ */
+export function readFileTool(config, paths) {
+  const denied = [...new Set([paths.configDir, paths.stateDir, paths.logDir])];
+  return {
+    name: 'read_file',
+    title: 'Read a file or list a folder',
+    description:
+      `Read a text file or list a folder on the owner's computer. Only these folders are shared: ${config.roots.join(', ') || '(none)'}. ` +
+      `~ is the home folder and a relative path starts at the first shared folder. max_bytes defaults to ${DEFAULT_BYTES}.`,
+    inputSchema: { path: z.string(), max_bytes: z.number().int().positive().optional() },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    handler(args) {
+      const allowed = resolveAllowed(args.path, config.roots, denied);
+      if (!allowed.ok) return { ok: false, refused: 'fence', error: allowed.reason };
+      const rule = checkRules(config.rules, 'read_file', allowed.path);
+      if (rule) return { ok: false, refused: `rule:${rule.name}`, error: `Refused by the rule "${rule.name}" in the lcc-mcp config file.` };
+
+      const st = statSync(allowed.path);
+      if (st.isDirectory()) {
+        const all = readdirSync(allowed.path, { withFileTypes: true });
+        const entries = all.slice(0, MAX_ENTRIES).map((e) => {
+          /** @type {{ name: string, type: string, size?: number, modified?: string }} */
+          const row = { name: e.name, type: e.isDirectory() ? 'dir' : e.isSymbolicLink() ? 'link' : e.isFile() ? 'file' : 'other' };
+          try {
+            const s = statSync(path.join(allowed.path, e.name));
+            if (s.isFile()) row.size = s.size;
+            row.modified = s.mtime.toISOString();
+          } catch {
+            // A broken link still gets listed by name.
+          }
+          return row;
+        });
+        return { ok: true, path: allowed.path, type: 'dir', count: all.length, truncated: all.length > MAX_ENTRIES, entries };
+      }
+      if (!st.isFile()) return { ok: false, error: 'Not a regular file or folder.' };
+      const maxBytes = Math.min(Number(args.max_bytes) || DEFAULT_BYTES, MAX_BYTES);
+      const head = readHead(allowed.path, maxBytes);
+      if (head.subarray(0, 8000).includes(0)) {
+        return { ok: true, path: allowed.path, type: 'file', size: st.size, binary: true, content: '(binary file, not shown)' };
+      }
+      return { ok: true, path: allowed.path, type: 'file', size: st.size, truncated: st.size > head.length, content: head.toString('utf8') };
+    },
+  };
+}

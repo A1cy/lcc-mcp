@@ -1,0 +1,36 @@
+// @ts-check
+import { loadConfig } from '../config.mjs';
+import { appPaths } from '../paths.mjs';
+import { createApp, listen } from '../server.mjs';
+import { createStore } from '../store.mjs';
+import { VERSION } from '../version.mjs';
+
+/**
+ * Run the server in the foreground. The service that `init` registers runs exactly this.
+ * @param {string[]} _args
+ * @returns {Promise<number>}
+ */
+export async function run(_args) {
+  const paths = appPaths();
+  const config = loadConfig(paths);
+  const store = createStore(paths);
+  const port = Number(process.env.LCC_MCP_PORT || config.port);
+  const { server } = createApp({ store, config, version: VERSION });
+  try {
+    await listen(server, port);
+  } catch (e) {
+    const code = /** @type {NodeJS.ErrnoException} */ (e).code;
+    if (code === 'EADDRINUSE') {
+      console.error(`lcc-mcp: port ${port} is already in use. Change "port" in ${paths.configFile}, or run "lcc-mcp doctor".`);
+      return 1;
+    }
+    throw e;
+  }
+  console.log(`lcc-mcp ${VERSION} listening on http://127.0.0.1:${port}, published as ${config.publicBase}`);
+  if (!store.hasOwnerKey()) console.log('No owner key exists yet. Run "lcc-mcp rotate" to make one.');
+  return await new Promise((resolve) => {
+    const stop = () => server.close(() => resolve(0));
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  });
+}
