@@ -155,7 +155,7 @@ footer{margin-top:88px;border-top:1px solid var(--line);padding:44px 0 56px}
         <div class="hint" id="tuHint"></div></div>
       <div><label class="t" for="folder">The folder Claude may read</label>
         <input id="folder" spellcheck="false" autocomplete="off" value="~/projects">
-        <div class="hint">Claude reads nothing outside it. Not your whole home folder.</div></div>
+        <div class="hint">Claude reads nothing outside it. It must exist before setup. Not your whole home folder.</div></div>
     </div>
 
     <div class="steps">
@@ -183,7 +183,9 @@ footer{margin-top:88px;border-top:1px solid var(--line);padding:44px 0 56px}
       <article class="step reveal" data-step="2">
         <div class="num">03</div>
         <h3>Set it up</h3>
-        <p>One line. It starts the service and the tunnel, then prints your connector URL and owner key.</p>
+        <p>Make the folder if it is new:</p>
+        <div class="cmd"><code id="mkdirCmd"></code><button class="copy">Copy</button></div>
+        <p>Then one line. It starts the service and the tunnel, then prints your connector URL and owner key.</p>
         <div class="cmd"><code id="initCmd"></code><button class="copy">Copy</button></div>
         <div class="out">...
 <span class="k">Connector URL:</span> <span id="sampleUrl"></span>
@@ -287,6 +289,7 @@ Ready in 34.3 s.</div>
     $('#tunnelCmd').innerHTML = t.cmd ? '<div class="cmd"><code>' + esc(t.cmd) + '</code><button class="copy">Copy</button></div>' : '';
     $('#installCmd').textContent = install;
     $('#initCmd').textContent = initCmd();
+    $('#mkdirCmd').textContent = (st.os === 'win' ? 'mkdir ' : 'mkdir -p ') + folderArg();
     $('#sampleUrl').textContent = t.url;
     $('#winTip').hidden = st.os !== 'win';
     document.querySelectorAll('.termName').forEach((n) => { n.textContent = OS[st.os][0]; });
