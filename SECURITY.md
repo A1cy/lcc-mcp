@@ -18,7 +18,7 @@ So the question for every default is: if Claude is tricked right now, how bad is
 
 - **The shell is off.** A tricked Claude gets "The shell tool is switched off on this computer" and nothing runs.
 - **`read_file` stays inside the folders you shared.** A path outside them is refused, and so is a link inside them that points outside. lcc-mcp's own config, keys and logs are never readable, even if you share your whole home folder.
-- **Dispatched sessions are read-only and fenced.** A session cannot write, edit or run commands. It reads only inside the shared folders, and a prompt that names an outside file is refused before the session starts. A settings file inside a shared folder cannot switch the fence off, and a session that read anything the fence did not check gives no answer. At most 3 run at once, 30 minutes each.
+- **Dispatched sessions are read-only and fenced.** A session cannot write, edit or run commands. It reads only inside the shared folders, and a prompt that names an outside file is refused before the session starts. A settings file inside a shared folder cannot switch the fence off, and a session that read anything the fence did not check gives no answer. It starts without your CLAUDE.md files and without Claude Code's memory notes, which sit outside the shared folders. At most 3 run at once, 30 minutes each.
 - **OAuth is the only way in.** There is no key in the URL. A token is stored as a hash, the owner key too, and 5 wrong keys from one address lock that address out for 15 minutes.
 - **The server listens on `127.0.0.1`.** Nothing on your network reaches it except through the tunnel you started. It answers only to the address it is published as, so a web page that points its own domain at your computer gets a refusal.
 - **Every call is logged** to `calls.jsonl`, refused ones included, with the caller's address.
@@ -42,9 +42,10 @@ So the question for every default is: if Claude is tricked right now, how bad is
 - On Windows the fence is tested against a stand-in for Claude Code. The real one has not been run against it.
 - On Windows a `%` in a folder path can expand when a `.cmd` program is started. Avoid shared folders with `%` in the name.
 - A request body is refused with a 413 past 16 KB before sign in and past 2 MB after it.
+- Your own Claude Code hooks run in a dispatched session too. If one of them prints text into every session (a `SessionStart` hook that loads your notes, for example), that text is in the session and the caller can ask for it. `lcc-mcp doctor` notes such a hook when it is in your settings file. It does not look inside plugins.
 - The session fence is a Claude Code hook. A policy on a managed computer can stop hooks (`allowManagedHooksOnly`). Then the answer of every dispatched session is withheld and `lcc-mcp doctor` names the policy. The session may still have read a file outside the shared folders before lcc-mcp ended it. What it read never reaches the caller.
-- The caller's address in the log and in the sign in lock is the one the tunnel writes in `X-Forwarded-For`. Behind a proxy of your own that leaves that header out, every caller shares one address, so one person's wrong keys lock everyone out for 15 minutes.
-- Anyone on the internet can register a sign in client, which is how Claude connects. One address gets 10 per 10 minutes and the list holds 100. A flood from many addresses can fill it for up to an hour, and a new connector cannot be added until it clears. Connectors that are already signed in keep working.
+- The caller's address in the log and in the sign in lock is the one the tunnel writes in `X-Forwarded-For`. Behind a proxy of your own that leaves that header out, every caller shares one address, so one person's wrong keys lock everyone out for 15 minutes. A proxy that puts a loopback name in `Host` is refused with a 421: set it to pass the original `Host`.
+- Anyone on the internet can register a sign in client, which is how Claude connects. One address gets 10 per 10 minutes and the list holds 100. A flood from 10 or more addresses at once can keep it full for as long as it lasts, and a new connector cannot be added until it stops. Connectors that are already signed in keep working.
 
 ## Supported versions
 

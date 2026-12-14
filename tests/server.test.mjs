@@ -229,10 +229,19 @@ test('the forwarded address is believed only on a request for the published name
   try {
     const headers = { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.7, 203.0.113.9' };
     await raw(s.port, { method: 'POST', path: '/mcp', headers: { ...headers, host: 'bridge.example.com' }, body: '{}' });
-    await raw(s.port, { method: 'POST', path: '/mcp', headers: { ...headers, host: `127.0.0.1:${s.port}` }, body: '{}' });
-    const lines = logLines(s.paths.callsLog).filter((l) => l.refused === 'no_bearer');
-    assert.equal(lines[0].ip, '203.0.113.9', 'through the tunnel: the entry the tunnel wrote');
-    assert.match(lines[1].ip, /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/, 'straight to the port: the header is ignored');
+    // A relay that puts a loopback name in Host must not make an internet caller look local.
+    const relayed = await raw(s.port, { method: 'POST', path: '/mcp', headers: { ...headers, host: `127.0.0.1:${s.port}` }, body: '{}' });
+    assert.equal(relayed.status, 421);
+    assert.match(relayed.json.error_description, /pass the original Host header/);
+    assert.equal((await raw(s.port, { method: 'POST', path: '/mcp', headers: { 'content-type': 'application/json', forwarded: 'for=203.0.113.9', host: 'localhost' }, body: '{}' })).status, 421);
+    assert.equal((await raw(s.port, { method: 'POST', path: '/mcp', headers: { 'content-type': 'application/json', host: `127.0.0.1:${s.port}` }, body: '{}' })).status, 401, 'a local caller with no forwarding header is served');
+    const lines = logLines(s.paths.callsLog);
+    const unsigned = lines.filter((l) => l.refused === 'no_bearer');
+    assert.equal(unsigned[0].ip, '203.0.113.9', 'through the tunnel: the entry the tunnel wrote');
+    assert.match(unsigned[1].ip, /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/);
+    const refused = lines.filter((l) => l.refused === 'wrong_host');
+    assert.equal(refused.length, 2);
+    for (const l of refused) assert.match(l.ip, /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/, 'and the header it carried is not believed');
   } finally {
     await s.close();
   }

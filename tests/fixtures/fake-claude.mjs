@@ -41,7 +41,7 @@ if (!argv.includes('-p') || value('--output-format') !== 'stream-json' || !argv.
 const session_id = value('--session-id') || '';
 const tools = (value('--tools') || 'Read,Grep,Glob,Edit,Write,Bash').split(',');
 const mode = value('--permission-mode') || 'default';
-emit({ type: 'system', subtype: 'init', session_id, cwd: process.cwd(), tools, permissionMode: mode, argv });
+emit({ type: 'system', subtype: 'init', session_id, cwd: process.cwd(), tools, permissionMode: mode, argv, loads: { claudeMd: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS !== '1', memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== '1' } });
 
 if (/\bFAIL\b/.test(prompt)) {
   process.stderr.write('fake-claude: asked to fail\n');

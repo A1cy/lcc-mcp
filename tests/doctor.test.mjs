@@ -1,9 +1,9 @@
 // @ts-check
 // `npm run doctor:test`: a healthy install, then the four failures doctor must name with a fix line.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { runCommand } from '../src/install/service.mjs';
 import { runDoctor } from '../src/cli/doctor.mjs';
@@ -111,6 +111,27 @@ test('failure 2c: a policy on the computer that stops Claude Code from running t
     assert.match(finding(report, 'Claude Code policy')?.detail || '', /sets allowManagedHooksOnly, so Claude Code will not run the fence/);
     writeFileSync(policy, JSON.stringify({ permissions: { deny: [] } }));
     assert.deepEqual(failed(await runDoctor({ paths: i.paths, env: i.env, policy })), [], 'a policy that leaves hooks alone is fine');
+    mkdirSync(join(dirname(policy), 'managed-settings.d'));
+    writeFileSync(join(dirname(policy), 'managed-settings.d', '10-hooks.json'), JSON.stringify({ disableAllHooks: true }));
+    const dropIn = await runDoctor({ paths: i.paths, env: i.env, policy });
+    assert.deepEqual(failed(dropIn), ['Claude Code policy'], 'a policy in the drop-in folder counts too');
+    assert.match(finding(dropIn, 'Claude Code policy')?.detail || '', /10-hooks\.json\) sets disableAllHooks/);
+  } finally {
+    await i.cleanup();
+  }
+});
+
+test('a hook of your own that prints into every session is a note, not a failure', async () => {
+  const i = await install(['--tunnel', 'none']);
+  try {
+    const userSettings = join(tempDir('lcc-own-'), 'settings.json');
+    writeFileSync(userSettings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'cat notes.md' }] }] } }));
+    const report = await runDoctor({ paths: i.paths, env: i.env, userSettings });
+    assert.deepEqual(failed(report), []);
+    assert.equal(finding(report, 'Your Claude Code hooks')?.state, 'note');
+    assert.match(finding(report, 'Your Claude Code hooks')?.detail || '', /run a command on SessionStart\. It runs in dispatched sessions too/);
+    writeFileSync(userSettings, JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'true' }] }] } }));
+    assert.equal(finding(await runDoctor({ paths: i.paths, env: i.env, userSettings }), 'Your Claude Code hooks'), undefined, 'a hook that only checks tool calls adds nothing to a session');
   } finally {
     await i.cleanup();
   }

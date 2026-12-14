@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseConfig } from '../src/config.mjs';
 import { callTool, signIn } from '../src/oauth-client.mjs';
 import { createSessions, resolveClaude, rulePath, sessionArgs, sessionSettings } from '../src/sessions/dispatch.mjs';
-import { parseStream, summarize } from '../src/sessions/read.mjs';
+import { parseStream, summarize, uncheckedReads } from '../src/sessions/read.mjs';
 import { sandbox, startServer, tempDir } from './helpers.mjs';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -52,6 +52,7 @@ test('the child runs with plan mode, read only tools, no MCP servers, and the pr
     assert.ok(argv.includes('--verbose'));
     assert.equal(argv.some((/** @type {string} */ a) => a.includes('quotes')), false, 'the prompt goes in on stdin');
     assert.equal(first.cwd.endsWith('shared'), true, 'it works in the shared folder');
+    assert.deepEqual(first.loads, { claudeMd: false, memory: false }, 'no CLAUDE.md and no memory notes are put into the session');
     const settings = JSON.parse(readFileSync(argv[argv.indexOf('--settings') + 1], 'utf8'));
     for (const t of ['Edit', 'Write', 'NotebookEdit', 'Bash']) assert.ok(settings.permissions.deny.includes(t), t);
   } finally {
@@ -200,7 +201,7 @@ test('parseStream: text, tool counts, the result row, a half written last line, 
   const rows = [
     { type: 'system', subtype: 'init' },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'first' }, { type: 'tool_use', name: 'Read', input: {} }] } },
-    { type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x' }] } },
     { type: 'assistant', parent_tool_use_id: 't9', message: { content: [{ type: 'text', text: 'from a subagent' }] } },
     { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: {} }, { type: 'tool_use', name: 'Grep', input: {} }] } },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'final answer' }] } },
@@ -211,6 +212,7 @@ test('parseStream: text, tool counts, the result row, a half written last line, 
   assert.deepEqual(parsed.said, ['first', 'final answer']);
   assert.deepEqual(parsed.tools, { Read: 2, Grep: 1 });
   assert.equal(parsed.ran, 1);
+  assert.deepEqual(parsed.results, ['t1']);
   const refusedRow = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: 'refused' }] } });
   assert.equal(parseStream(refusedRow).ran, 0, 'a read that came back as an error handed over nothing');
   assert.equal(parsed.result?.turns, 3);
@@ -218,7 +220,21 @@ test('parseStream: text, tool counts, the result row, a half written last line, 
   assert.equal(view.answer, 'final answer');
   assert.deepEqual(view.messages, ['first', 'final answer']);
   assert.equal(summarize(parseStream(''), 1).answer, '');
-  assert.equal(summarize({ said: ['x'.repeat(30_000)], tools: {}, ran: 0, result: null }, 1).answer.length < 21_000, true);
+  assert.equal(summarize({ said: ['x'.repeat(30_000)], tools: {}, ran: 0, results: [], result: null }, 1).answer.length < 21_000, true);
+});
+
+test('each read that came back is matched to its own fence check', () => {
+  const log = (/** @type {object[]} */ ...rows) => `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`;
+  assert.equal(uncheckedReads(['a', 'b'], log({ tool: 'Read', id: 'a', allow: true }, { tool: 'Grep', id: 'b', allow: true })), 0);
+  assert.equal(uncheckedReads(['a'], log({ tool: 'Read', id: 'a', allow: false })), 1, 'a refused check covers nothing');
+  assert.equal(uncheckedReads(['a'], ''), 1, 'no log, no check');
+  // The fence allowed read a, which then failed and handed nothing back. Read z came back and was never checked.
+  assert.equal(uncheckedReads(['z'], log({ tool: 'Read', id: 'a', allow: true })), 1, 'an allowed read that failed does not cover another one');
+  assert.equal(uncheckedReads(['a', 'a'], log({ tool: 'Read', id: 'a', allow: true })), 0, 'the same result seen twice is one read');
+  // A Claude Code that gives the fence no id: one check covers one result.
+  assert.equal(uncheckedReads(['a', 'b'], log({ tool: 'Read', id: null, allow: true }, { tool: 'Read', id: null, allow: true })), 0);
+  assert.equal(uncheckedReads(['a', 'b'], log({ tool: 'Read', id: null, allow: true })), 1);
+  assert.equal(uncheckedReads(['a'], `${JSON.stringify({ tool: 'Read', id: 'a', allow: true })}\n{"tool":"Read","id":"b","al`), 0, 'a half written line is skipped');
 });
 
 test('permission rule paths are spelled the way Claude Code reads them', () => {

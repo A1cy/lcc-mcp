@@ -11,9 +11,13 @@ const ACCESS_TTL = 3600;
 const REFRESH_TTL = 90 * 24 * 3600;
 const CODE_TTL = 300;
 const MAX_CLIENTS = 100;
-/** A client this young may be in the middle of its first sign in, so a full list never drops it. */
-export const CLIENT_GRACE_SECONDS = 60 * 60;
-/** New clients one address may register in REGISTER_WINDOW_SECONDS. Too few to fill the list inside the grace time. */
+/**
+ * A client this young may be in the middle of its first sign in, so a full list never drops it.
+ * Ten minutes covers a sign in. A longer grace would let fewer addresses hold the list full: with
+ * these numbers one address keeps 10 young clients, so it takes 10 addresses at once to fill it.
+ */
+export const CLIENT_GRACE_SECONDS = 10 * 60;
+/** New clients one address may register in REGISTER_WINDOW_SECONDS. */
 export const REGISTER_PER_ADDRESS = 10;
 export const REGISTER_WINDOW_SECONDS = 10 * 60;
 export const LOCK_AFTER_FAILS = 5;
@@ -102,10 +106,13 @@ export function createAuth({ store, publicBase, now = () => Math.floor(Date.now(
     }
     if (address !== undefined) {
       const t = now();
-      if (recent.size > LOCK_MAX_ADDRESSES) for (const [k, v] of recent) if (v.since + REGISTER_WINDOW_SECONDS <= t) recent.delete(k);
-      if (recent.size > LOCK_MAX_ADDRESSES) recent.clear();
+      if (recent.size >= LOCK_MAX_ADDRESSES) for (const [k, v] of recent) if (v.since + REGISTER_WINDOW_SECONDS <= t) recent.delete(k);
       const bucket = lockBucket(address);
       const seen = recent.get(bucket);
+      // A full table refuses addresses it has not seen. Dropping entries to make room would hand every address a fresh count.
+      if (!seen && recent.size >= LOCK_MAX_ADDRESSES) {
+        return { status: 429, json: { error: 'slow_down', error_description: `too many new clients right now, try again in ${Math.ceil(REGISTER_WINDOW_SECONDS / 60)} minutes` } };
+      }
       const entry = seen && seen.since + REGISTER_WINDOW_SECONDS > t ? seen : { since: t, count: 0 };
       entry.count += 1;
       recent.set(bucket, entry);

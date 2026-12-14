@@ -13,6 +13,7 @@ const clip = (s) => (s.length > MAX_ANSWER ? `${s.slice(0, MAX_ANSWER)}\n[cut: $
  * @property {string[]} said                  every text message of the session, in order
  * @property {Record<string, number>} tools   how many times each tool was called
  * @property {number} ran                     how many tool calls came back with content, not an error
+ * @property {string[]} results               the tool call id of each of those, '' when the row has none
  * @property {{ subtype: string, is_error: boolean, text: string, turns: number | null, duration_ms: number | null } | null} result
  */
 
@@ -28,6 +29,8 @@ export function parseStream(text) {
   /** @type {Parsed['result']} */
   let result = null;
   let ran = 0;
+  /** @type {string[]} */
+  const results = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     /** @type {any} */
@@ -45,7 +48,11 @@ export function parseStream(text) {
     } else if (row?.type === 'user') {
       // Counted in every row, a subagent's too: any content a tool handed back counts.
       const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
-      for (const b of blocks) if (b?.type === 'tool_result' && b.is_error !== true) ran += 1;
+      for (const b of blocks) {
+        if (b?.type !== 'tool_result' || b.is_error === true) continue;
+        ran += 1;
+        results.push(typeof b.tool_use_id === 'string' ? b.tool_use_id : '');
+      }
     } else if (row?.type === 'result') {
       result = {
         subtype: String(row.subtype || ''),
@@ -56,7 +63,38 @@ export function parseStream(text) {
       };
     }
   }
-  return { said, tools, ran, result };
+  return { said, tools, ran, results, result };
+}
+
+/**
+ * How many reads came back that the fence did not let through. Each result is matched to the
+ * fence's own log line by the id Claude Code gives the tool call, so a read the fence allowed that
+ * then failed cannot stand in for a later read it never saw. A log line with no id (a Claude Code
+ * that does not pass one) covers one result that has no line of its own.
+ * @param {string[]} results   Parsed.results
+ * @param {string} log         the text of the session's fence log
+ */
+export function uncheckedReads(results, log) {
+  const ids = new Set();
+  let spare = 0;
+  for (const line of log.split('\n')) {
+    if (!line) continue;
+    try {
+      const row = JSON.parse(line);
+      if (row.allow !== true) continue;
+      if (typeof row.id === 'string' && row.id) ids.add(row.id);
+      else spare += 1;
+    } catch {
+      // A half written line is not a check.
+    }
+  }
+  let unchecked = 0;
+  for (const id of results) {
+    if (id && ids.has(id)) continue;
+    if (spare > 0) spare -= 1;
+    else unchecked += 1;
+  }
+  return unchecked;
 }
 
 /**

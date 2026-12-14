@@ -89,6 +89,31 @@ test('one address can register only a few clients at a time', () => {
   assert.equal(auth.register({ redirect_uris: [CALLBACK] }, '203.0.113.5').status, 201, 'and the limit ends');
 });
 
+test('a flood from many addresses does not give an address a fresh count', () => {
+  const { auth, tick } = setup();
+  for (let i = 0; i < REGISTER_PER_ADDRESS; i++) auth.register({ redirect_uris: [CALLBACK] }, '203.0.113.5');
+  for (let i = 0; i < LOCK_MAX_ADDRESSES + 20; i++) auth.register({ redirect_uris: [CALLBACK] }, `198.51.${Math.floor(i / 250)}.${i % 250}`);
+  const again = auth.register({ redirect_uris: [CALLBACK] }, '203.0.113.5');
+  assert.equal(again.status, 429);
+  assert.equal(/** @type {any} */ (again.json).error, 'slow_down', 'the first address is still counted');
+  const late = auth.register({ redirect_uris: [CALLBACK] }, '192.0.2.77');
+  assert.equal(/** @type {any} */ (late.json).error, 'slow_down', 'a full table refuses an address it has not seen');
+  tick(REGISTER_WINDOW_SECONDS + 1);
+  assert.notEqual(/** @type {any} */ (auth.register({ redirect_uris: [CALLBACK] }, '192.0.2.77').json).error, 'slow_down', 'and it clears with the window');
+});
+
+test('two addresses at full speed cannot hold the client list full', () => {
+  const { auth, tick } = setup();
+  for (let window = 0; window < 6; window++) {
+    for (const address of ['203.0.113.5', '203.0.113.6']) {
+      for (let i = 0; i < REGISTER_PER_ADDRESS; i++) auth.register({ redirect_uris: [CALLBACK] }, address);
+    }
+    tick(REGISTER_WINDOW_SECONDS + 1);
+  }
+  assert.equal(auth.register({ redirect_uris: [CALLBACK] }, '198.51.100.9').status, 201, 'a new connector still gets in');
+  assert.ok(CLIENT_GRACE_SECONDS <= REGISTER_WINDOW_SECONDS, 'the grace is no longer than the window the limit counts in');
+});
+
 test('a wrong code at the token step does not rewrite the code file', () => {
   const { auth, store } = setup();
   let writes = 0;

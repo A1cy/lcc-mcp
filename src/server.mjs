@@ -110,9 +110,9 @@ function parseForm(raw, type) {
 /**
  * The caller's address, for the audit log and the sign in lock. The server only listens on
  * loopback, so its peer is the tunnel, and the last X-Forwarded-For entry is the one the tunnel
- * wrote. Earlier entries come from the caller and can say anything, so they are never used. A
- * request that did not come for the published host name did not come through the tunnel, so its
- * header is not believed at all (viaTunnel false).
+ * wrote. Earlier entries come from the caller and can say anything, so they are never used. The
+ * header is believed only on a request for the published host name (viaTunnel). A request for a
+ * loopback name that carries one is refused before it gets here (askedFor).
  * @param {http.IncomingMessage} req
  * @param {boolean} [viaTunnel]
  */
@@ -131,12 +131,17 @@ const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
  * out of the comparison, since a proxy may add or drop one and no other site can share the name.
  * @param {http.IncomingMessage} req
  * @param {string} publicHostname   lower case, as URL.hostname gives it
- * @returns {'public' | 'loopback' | null}
+ *
+ * A request for a loopback name that carries a forwarding header did not start on this computer:
+ * something relayed it and put a loopback name in Host. Taking it for a local caller would let
+ * anyone on the internet wear the address 127.0.0.1, so it is 'relayed' and refused.
+ * @returns {'public' | 'loopback' | 'relayed' | null}
  */
 export function askedFor(req, publicHostname) {
   const name = String(req.headers.host || '').trim().toLowerCase().replace(/:\d+$/, '');
   if (name === publicHostname) return 'public';
-  return LOOPBACK_NAMES.has(name) ? 'loopback' : null;
+  if (!LOOPBACK_NAMES.has(name)) return null;
+  return req.headers['x-forwarded-for'] !== undefined || req.headers.forwarded !== undefined ? 'relayed' : 'loopback';
 }
 
 /** @param {unknown} s */
@@ -241,6 +246,10 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
     const target = askedFor(req, publicHostname);
     const ip = clientAddress(req, target === 'public');
     try {
+      if (target === 'relayed') {
+        store.logCall({ refused: 'wrong_host', path, ip });
+        return send(res, 421, { error: 'wrong_host', error_description: `A proxy sent this request with a loopback name in Host. Set the proxy to pass the original Host header, and set "publicBase" in the lcc-mcp config file to the address people use.` });
+      }
       if (!target) {
         store.logCall({ refused: 'wrong_host', path, ip });
         return send(res, 421, { error: 'wrong_host', error_description: `This server is published as ${publicHostname} and answers to no other host name. If its address changed, set "publicBase" in the lcc-mcp config file.` });

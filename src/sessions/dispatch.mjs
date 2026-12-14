@@ -31,7 +31,7 @@ import { resolveProgram } from '../install/which.mjs';
 import { resolveAllowed } from '../tools/read-file.mjs';
 import { FENCED_TOOLS, FENCE_LOG } from './fence-hook.mjs';
 import { outsideMention } from './mentions.mjs';
-import { parseStream, summarize } from './read.mjs';
+import { parseStream, summarize, uncheckedReads } from './read.mjs';
 
 export const SESSION_TOOLS = 'Read,Grep,Glob';
 export const DENIED_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Bash', 'ExitPlanMode'];
@@ -104,6 +104,14 @@ export function sessionSettings(paths, fenceFile) {
     hooks: { PreToolUse: [{ matcher: FENCED_TOOLS.join('|'), hooks: [fenceHook(fenceFile)] }] },
   };
 }
+
+/**
+ * Claude Code puts CLAUDE.md files and its own memory notes into a session with no tool call, so
+ * no hook sees them: the owner's file in the Claude Code home, one in any folder above the shared
+ * one, and whatever such a file imports. None of that is inside a shared folder, so a dispatched
+ * session runs without it.
+ */
+export const SESSION_ENV = Object.freeze({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
 
 /**
  * The arguments for the headless session. No user text is in here.
@@ -268,7 +276,7 @@ export function createSessions({ config, paths }) {
     try {
       child = spawn(cmd.file, cmd.args, {
         cwd: where.path,
-        env: { ...process.env, LCC_MCP_SESSION: id },
+        env: { ...process.env, ...SESSION_ENV, LCC_MCP_SESSION: id },
         stdio: ['pipe', out, err],
         shell: cmd.shell,
         detached: process.platform !== 'win32', // its own process group, so the whole tree can be ended
@@ -361,8 +369,8 @@ export function createSessions({ config, paths }) {
     const parsed = parseStream(text);
     // The stream is read before the log, and the fence writes its line before a read runs, so a
     // session whose reads were all checked can never look unchecked here.
-    const allowed = fenceAllowed(id);
-    if (parsed.ran > allowed) {
+    const unchecked = uncheckedReads(parsed.results, fenceLog(id));
+    if (unchecked > 0) {
       const entry = live.get(id);
       if (entry?.pid) {
         entry.unfenced = true;
@@ -374,7 +382,7 @@ export function createSessions({ config, paths }) {
         session: id,
         status: meta.status,
         error:
-          `This session got ${parsed.ran} read(s) back and the fence allowed ${allowed}, so Claude Code ran at least one read the fence never checked. ` +
+          `${unchecked} of the ${parsed.ran} read(s) in this session came back without a check by the fence, so Claude Code is not running it. ` +
           'Its answer is withheld. Tell the owner to run "lcc-mcp doctor" on the computer.',
       };
     }
@@ -400,23 +408,15 @@ export function createSessions({ config, paths }) {
   }
 
   /**
-   * How many reads the fence let through for a session, from the log the hook keeps.
+   * The log the fence keeps for a session, one line per check. Empty when the fence never ran.
    * @param {string} id
    */
-  function fenceAllowed(id) {
-    let n = 0;
+  function fenceLog(id) {
     try {
-      for (const line of readFileSync(path.join(dir, id, FENCE_LOG), 'utf8').split('\n')) {
-        try {
-          if (line && JSON.parse(line).allow === true) n += 1;
-        } catch {
-          // A half written line is not a check.
-        }
-      }
+      return readFileSync(path.join(dir, id, FENCE_LOG), 'utf8');
     } catch {
-      // No log: the fence never ran.
+      return '';
     }
-    return n;
   }
 
   /** End every running session. Called when the server stops. */

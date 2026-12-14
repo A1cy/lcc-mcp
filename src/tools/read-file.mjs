@@ -69,8 +69,9 @@ const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants
  * @param {string} file
  * @param {number} maxBytes
  * @param {import('node:fs').Stats} checked   what the fence saw at this path
+ * @param {() => import('node:fs').Stats | null} [recheck]   the fence asked again, null when it now refuses
  */
-export function readHead(file, maxBytes, checked) {
+export function readHead(file, maxBytes, checked, recheck) {
   let fd;
   try {
     fd = openSync(file, OPEN_FLAGS);
@@ -81,6 +82,13 @@ export function readHead(file, maxBytes, checked) {
   try {
     const now = fstatSync(fd);
     if (!now.isFile() || now.dev !== checked.dev || now.ino !== checked.ino) throw new Changed();
+    // A folder higher up the path can be swapped for a link too, and then the check and the open
+    // both follow it to the same outside file. So the fence is asked again once the file is open:
+    // what it allows now has to be the file that is open.
+    if (recheck) {
+      const again = recheck();
+      if (!again || again.dev !== now.dev || again.ino !== now.ino) throw new Changed();
+    }
     const buf = Buffer.alloc(maxBytes);
     const n = readSync(fd, buf, 0, maxBytes, 0);
     return buf.subarray(0, n);
@@ -133,7 +141,15 @@ export function readFileTool(config, paths, alsoDeny = []) {
       const maxBytes = Math.min(Number(args.max_bytes) || DEFAULT_BYTES, MAX_BYTES);
       let head;
       try {
-        head = readHead(allowed.path, maxBytes, st);
+        head = readHead(allowed.path, maxBytes, st, () => {
+          const again = resolveAllowed(args.path, config.roots, denied);
+          if (!again.ok || again.path !== allowed.path) return null;
+          try {
+            return statSync(again.path);
+          } catch {
+            return null;
+          }
+        });
       } catch (e) {
         if (e instanceof Changed) return { ok: false, refused: 'fence', error: 'That path changed while it was being read, so the read was refused.' };
         throw e;

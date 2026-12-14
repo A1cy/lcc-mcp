@@ -161,7 +161,7 @@ The first public Duet bridge takes the other road: a Cloudflare Worker relays be
 | Shell tool | yes, off by default, behind rules | no |
 | Live windows (the Claude Code sessions you already have open) | **no**. v1 starts its own sessions and reads only those | yes |
 | Work mode (sessions that change files) | **no**. v1 sessions are read-only | yes |
-| Checks in CI | 160 tests and a full install walk, on four systems | 78 |
+| Checks in CI | 164 tests and a full install walk, on four systems | 78 |
 
 If you want Claude to type into the session already open in your terminal, or to make changes for you, use that one today. Both are on the [roadmap](ROADMAP.md) here.
 
@@ -170,7 +170,7 @@ If you want Claude to type into the session already open in your terminal, or to
 - CI installs the packed package on Linux, macOS, Windows and WSL, registers the real service, signs in over OAuth with a test client, calls the tools, runs `canary` and uninstalls. That is 12 steps on each system, on every push.
 - I walked the same steps through a real Tailscale Funnel address, a real Cloudflare quick tunnel and a real ngrok tunnel on the free plan, all three from Linux inside WSL. CI tests the tunnels against stand-ins for their programs.
 - macOS is proven by CI only. Nobody has walked the sign in from claude.ai to a Mac yet.
-- The session fence is tested against the real Claude Code on Linux, under WSL, with a settings file in the shared folder that tries to switch it off. On Windows it is tested against a stand-in.
+- The session fence is tested against the real Claude Code on Linux, under WSL, with a settings file in the shared folder that tries to switch it off and CLAUDE.md files outside it. On Windows it is tested against a stand-in.
 - Every command in this README runs in `npm run docs:test`.
 
 ## More

@@ -222,7 +222,7 @@ test('a session that read something the fence never checked gives no answer', as
     const r = await callTool(opts, 'read_session', { session: d.data.session, wait_seconds: 20 });
     assert.equal(r.isError, true);
     assert.equal(r.data.refused, 'fence');
-    assert.match(r.data.error, /got 1 read\(s\) back and the fence allowed 0.*Its answer is withheld/);
+    assert.match(r.data.error, /1 of the 1 read\(s\) in this session came back without a check by the fence.*Its answer is withheld/);
     assert.equal(JSON.stringify(r.data).includes('outside-content'), false);
     assert.ok(readFileSync(join(s.paths.sessionsDir, d.data.session, 'stream.jsonl'), 'utf8').includes('outside-content'), 'the session did read it, which is what was caught');
   } finally {

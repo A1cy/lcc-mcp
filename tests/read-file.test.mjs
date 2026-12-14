@@ -87,6 +87,10 @@ test('a file swapped after the fence checked it is not read', () => {
   const { root, dir } = setup();
   const checked = statSync(join(root, 'hello.txt'));
   assert.equal(readHead(join(root, 'hello.txt'), 100, checked).toString(), 'hello world\n');
+  // A folder higher up was swapped: the fence, asked again, now allows another file or none.
+  assert.equal(readHead(join(root, 'hello.txt'), 100, checked, () => checked).toString(), 'hello world\n');
+  assert.throws(() => readHead(join(root, 'hello.txt'), 100, checked, () => statSync(join(dir, 'outside.txt'))), Changed);
+  assert.throws(() => readHead(join(root, 'hello.txt'), 100, checked, () => null), Changed);
   // Another file now sits where the checked one was.
   assert.throws(() => readHead(join(dir, 'outside.txt'), 100, checked), Changed);
   if (process.platform !== 'win32') {
