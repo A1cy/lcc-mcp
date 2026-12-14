@@ -11,6 +11,15 @@
 // What it may read is fenced too: a PreToolUse hook in the same settings file (fence-hook.mjs)
 // refuses any Read, Grep or Glob outside the shared folders or inside lcc-mcp's own folder, and a
 // prompt that names such a file with @ is refused before the session starts (mentions.mjs).
+//
+// The fence is a hook, so two more things keep it standing:
+//   - --setting-sources user: the settings files of the folder the session starts in are not
+//     loaded. A cloned repo can carry a .claude/settings.json that switches every hook off or adds
+//     its own, and without this Claude Code obeys it. The session's own file also says
+//     disableAllHooks false, which outranks the owner's user settings.
+//   - proof: the hook writes each check to fence.log, and read_session gives out nothing from a
+//     session that got more reads back than the fence allowed (a policy on the computer that stops
+//     hooks, or a Claude Code that changes how it runs them). Such a session is ended.
 // The prompt goes in on stdin, never on the command line.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -20,7 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveProgram } from '../install/which.mjs';
 import { resolveAllowed } from '../tools/read-file.mjs';
-import { FENCED_TOOLS } from './fence-hook.mjs';
+import { FENCED_TOOLS, FENCE_LOG } from './fence-hook.mjs';
 import { outsideMention } from './mentions.mjs';
 import { parseStream, summarize } from './read.mjs';
 
@@ -91,6 +100,7 @@ export function sessionSettings(paths, fenceFile) {
   if (!fenceFile) return { permissions };
   return {
     permissions,
+    disableAllHooks: false,
     hooks: { PreToolUse: [{ matcher: FENCED_TOOLS.join('|'), hooks: [fenceHook(fenceFile)] }] },
   };
 }
@@ -108,6 +118,7 @@ export function sessionArgs(uuid, settingsFile) {
     '--output-format', 'stream-json',
     '--verbose',
     '--strict-mcp-config',
+    '--setting-sources', 'user',
     '--tools', SESSION_TOOLS,
     '--settings', settingsFile,
   ];
@@ -173,7 +184,7 @@ function commandLine(pid) {
  */
 export function createSessions({ config, paths }) {
   const dir = paths.sessionsDir;
-  /** @type {Map<string, { pid: number, timer: NodeJS.Timeout, timedOut: boolean, stopped: boolean }>} */
+  /** @type {Map<string, { pid: number, timer: NodeJS.Timeout, timedOut: boolean, stopped: boolean, unfenced: boolean }>} */
   const live = new Map();
   const denied = [...new Set([paths.configDir, paths.stateDir, paths.logDir])];
 
@@ -284,6 +295,7 @@ export function createSessions({ config, paths }) {
       pid: child.pid ?? 0,
       timedOut: false,
       stopped: false,
+      unfenced: false,
       timer: setTimeout(() => {
         entry.timedOut = true;
         if (child.pid) killTree(child.pid);
@@ -306,6 +318,7 @@ export function createSessions({ config, paths }) {
     child.on('error', (e) => finish('failed', null, `could not start Claude Code: ${e.message}`));
     child.on('close', (code) => {
       if (entry.timedOut) finish('timed_out', code, `ended by the bridge after its ${wallSeconds} second limit`);
+      else if (entry.unfenced) finish('stopped', code, 'ended by the bridge: it read something the fence never checked');
       else if (entry.stopped) finish('stopped', code, 'ended because the bridge stopped');
       else finish(code === 0 ? 'done' : 'failed', code);
     });
@@ -346,6 +359,25 @@ export function createSessions({ config, paths }) {
       // Nothing captured yet.
     }
     const parsed = parseStream(text);
+    // The stream is read before the log, and the fence writes its line before a read runs, so a
+    // session whose reads were all checked can never look unchecked here.
+    const allowed = fenceAllowed(id);
+    if (parsed.ran > allowed) {
+      const entry = live.get(id);
+      if (entry?.pid) {
+        entry.unfenced = true;
+        killTree(entry.pid);
+      }
+      return {
+        ok: false,
+        refused: 'fence',
+        session: id,
+        status: meta.status,
+        error:
+          `This session got ${parsed.ran} read(s) back and the fence allowed ${allowed}, so Claude Code ran at least one read the fence never checked. ` +
+          'Its answer is withheld. Tell the owner to run "lcc-mcp doctor" on the computer.',
+      };
+    }
     /** @type {Record<string, unknown>} */
     const view = {
       ok: true,
@@ -365,6 +397,26 @@ export function createSessions({ config, paths }) {
       }
     }
     return view;
+  }
+
+  /**
+   * How many reads the fence let through for a session, from the log the hook keeps.
+   * @param {string} id
+   */
+  function fenceAllowed(id) {
+    let n = 0;
+    try {
+      for (const line of readFileSync(path.join(dir, id, FENCE_LOG), 'utf8').split('\n')) {
+        try {
+          if (line && JSON.parse(line).allow === true) n += 1;
+        } catch {
+          // A half written line is not a check.
+        }
+      }
+    } catch {
+      // No log: the fence never ran.
+    }
+    return n;
   }
 
   /** End every running session. Called when the server stops. */

@@ -1,6 +1,6 @@
 // @ts-check
 // read_file: read a text file or list a folder, inside the folders the owner chose and nowhere else.
-import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { LOOSE_CASE, expandHome, isInside } from '../paths.mjs';
@@ -59,13 +59,28 @@ export function resolveAllowed(input, roots, denied, loose = LOOSE_CASE) {
   return { ok: true, path: target };
 }
 
+export class Changed extends Error {}
+// Never follow a link at the last step and never wait on a pipe. Windows has neither flag.
+const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+
 /**
+ * The start of a file that was already checked. Between the check and this read something on the
+ * computer could swap the file for a link or a pipe, so the opened file has to be the checked one.
  * @param {string} file
  * @param {number} maxBytes
+ * @param {import('node:fs').Stats} checked   what the fence saw at this path
  */
-function readHead(file, maxBytes) {
-  const fd = openSync(file, 'r');
+export function readHead(file, maxBytes, checked) {
+  let fd;
   try {
+    fd = openSync(file, OPEN_FLAGS);
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ELOOP') throw new Changed();
+    throw e;
+  }
+  try {
+    const now = fstatSync(fd);
+    if (!now.isFile() || now.dev !== checked.dev || now.ino !== checked.ino) throw new Changed();
     const buf = Buffer.alloc(maxBytes);
     const n = readSync(fd, buf, 0, maxBytes, 0);
     return buf.subarray(0, n);
@@ -103,11 +118,12 @@ export function readFileTool(config, paths, alsoDeny = []) {
           /** @type {{ name: string, type: string, size?: number, modified?: string }} */
           const row = { name: e.name, type: e.isDirectory() ? 'dir' : e.isSymbolicLink() ? 'link' : e.isFile() ? 'file' : 'other' };
           try {
-            const s = statSync(path.join(allowed.path, e.name));
+            // Not followed: a link is listed as a link, and nothing about what it points at is told.
+            const s = lstatSync(path.join(allowed.path, e.name));
             if (s.isFile()) row.size = s.size;
             row.modified = s.mtime.toISOString();
           } catch {
-            // A broken link still gets listed by name.
+            // An entry that went away still gets listed by name.
           }
           return row;
         });
@@ -115,7 +131,13 @@ export function readFileTool(config, paths, alsoDeny = []) {
       }
       if (!st.isFile()) return { ok: false, error: 'Not a regular file or folder.' };
       const maxBytes = Math.min(Number(args.max_bytes) || DEFAULT_BYTES, MAX_BYTES);
-      const head = readHead(allowed.path, maxBytes);
+      let head;
+      try {
+        head = readHead(allowed.path, maxBytes, st);
+      } catch (e) {
+        if (e instanceof Changed) return { ok: false, refused: 'fence', error: 'That path changed while it was being read, so the read was refused.' };
+        throw e;
+      }
       if (head.subarray(0, 8000).includes(0)) {
         return { ok: true, path: allowed.path, type: 'file', size: st.size, binary: true, content: '(binary file, not shown)' };
       }

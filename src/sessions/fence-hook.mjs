@@ -9,12 +9,18 @@
 //   exit 2  the call is refused, and the reason on stderr is shown to the session
 //
 // Anything this script cannot read or understand is refused.
-import { readFileSync } from 'node:fs';
+//
+// Each check is also written to fence.log beside the fence file. The bridge compares that log with
+// the reads the session made, and gives out no answer from a session that read something this
+// script never checked. So a Claude Code that skips its hooks, for any reason, gets nothing out.
+import { appendFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveAllowed } from '../tools/read-file.mjs';
 
 export const FENCED_TOOLS = ['Read', 'Grep', 'Glob'];
+/** One line per check, next to the session's fence file. The bridge counts the lines (dispatch.mjs). */
+export const FENCE_LOG = 'fence.log';
 const GLOB_CHARS = /[*?[\]{}]/;
 
 /**
@@ -96,12 +102,23 @@ function readStdin() {
 async function main() {
   /** @type {{ allow: true } | { allow: false, reason: string }} */
   let verdict;
+  /** @type {any} */
+  let call = null;
+  const fenceFile = String(process.argv[2]);
   try {
-    const fence = JSON.parse(readFileSync(String(process.argv[2]), 'utf8'));
+    const fence = JSON.parse(readFileSync(fenceFile, 'utf8'));
     if (!Array.isArray(fence.roots) || !Array.isArray(fence.denied)) throw new Error('the fence file is not complete');
-    verdict = decide(JSON.parse(await readStdin()), fence);
+    call = JSON.parse(await readStdin());
+    verdict = decide(call, fence);
   } catch (e) {
     verdict = { allow: false, reason: `The fence could not be checked (${e instanceof Error ? e.message : e}).` };
+  }
+  try {
+    const row = { tool: String(call?.tool_name || ''), id: typeof call?.tool_use_id === 'string' ? call.tool_use_id : null, allow: verdict.allow };
+    appendFileSync(path.join(path.dirname(fenceFile), FENCE_LOG), `${JSON.stringify(row)}\n`, { mode: 0o600 });
+  } catch (e) {
+    // A read the log does not show would cost the session its whole answer, so it is refused here.
+    if (verdict.allow) verdict = { allow: false, reason: `The fence could not record this check (${e instanceof Error ? e.message : e}).` };
   }
   if (verdict.allow) process.exit(0);
   process.stderr.write(`lcc-mcp refused this read: ${verdict.reason} A dispatched session reads only inside the folders the owner shared. Do not look for another way to the same file. Say in your answer that it was refused.\n`);

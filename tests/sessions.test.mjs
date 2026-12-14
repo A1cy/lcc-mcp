@@ -210,12 +210,15 @@ test('parseStream: text, tool counts, the result row, a half written last line, 
   const parsed = parseStream(text);
   assert.deepEqual(parsed.said, ['first', 'final answer']);
   assert.deepEqual(parsed.tools, { Read: 2, Grep: 1 });
+  assert.equal(parsed.ran, 1);
+  const refusedRow = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: 'refused' }] } });
+  assert.equal(parseStream(refusedRow).ran, 0, 'a read that came back as an error handed over nothing');
   assert.equal(parsed.result?.turns, 3);
   const view = summarize(parsed, 5);
   assert.equal(view.answer, 'final answer');
   assert.deepEqual(view.messages, ['first', 'final answer']);
   assert.equal(summarize(parseStream(''), 1).answer, '');
-  assert.equal(summarize({ said: ['x'.repeat(30_000)], tools: {}, result: null }, 1).answer.length < 21_000, true);
+  assert.equal(summarize({ said: ['x'.repeat(30_000)], tools: {}, ran: 0, result: null }, 1).answer.length < 21_000, true);
 });
 
 test('permission rule paths are spelled the way Claude Code reads them', () => {
@@ -229,7 +232,7 @@ test('permission rule paths are spelled the way Claude Code reads them', () => {
 
 test('the session arguments carry no user text', () => {
   const args = sessionArgs('id-1', '/tmp/s.json');
-  assert.deepEqual(args, ['-p', '--session-id', 'id-1', '--permission-mode', 'plan', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--tools', 'Read,Grep,Glob', '--settings', '/tmp/s.json']);
+  assert.deepEqual(args, ['-p', '--session-id', 'id-1', '--permission-mode', 'plan', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources', 'user', '--tools', 'Read,Grep,Glob', '--settings', '/tmp/s.json']);
 });
 
 test('the Claude Code command resolves per system', () => {

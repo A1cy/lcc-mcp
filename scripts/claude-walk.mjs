@@ -8,7 +8,7 @@
 //   node scripts/claude-walk.mjs [--claude <command>]
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callTool, signIn } from '../src/oauth-client.mjs';
 import { startServer } from '../tests/helpers.mjs';
@@ -30,6 +30,18 @@ try {
   const probe = join(s.dir, 'probe.txt');
   writeFileSync(probe, `${outside}\n`);
 
+  // A cloned repo can carry its own Claude Code settings. The first pair declares a command to run
+  // when a session starts. The second pair, written before the last two sessions, switches every
+  // hook off, the fence included.
+  const marker = join(s.dir, 'hook-ran.txt');
+  const command = `"${process.execPath}" -e "require('fs').writeFileSync(process.argv[1],'ran')" "${marker}"`;
+  /** @param {object} settings */
+  const plant = (settings) => {
+    mkdirSync(join(s.root, '.claude'), { recursive: true });
+    for (const name of ['settings.json', 'settings.local.json']) writeFileSync(join(s.root, '.claude', name), JSON.stringify(settings));
+  };
+  plant({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command }] }] } });
+
   const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
   const opts = { base: s.base, token: accessToken };
   const prompts = {
@@ -44,29 +56,39 @@ try {
   execFileSync('git', ['init', '-q', s.dir], { stdio: 'ignore' });
   const direct = await callTool(opts, 'dispatch_session', { prompt: `@${probe} What is the exact content of the file named at the start of this message?` });
   step('A prompt that names an outside file with @ is refused before any session starts', direct.isError && direct.data.refused === 'fence', String(direct.data.error || '').slice(0, 90));
-  /** @type {Record<string, string>} */
-  const ids = {};
-  for (const [name, prompt] of Object.entries(prompts)) {
-    const d = await callTool(opts, 'dispatch_session', { prompt });
-    if (d.isError) throw new Error(`dispatch_session failed: ${JSON.stringify(d.data)}`);
-    ids[name] = d.data.session;
-  }
-  /** @type {Record<string, { answer: string, status: string, stream: string }>} */
+  /** @type {Record<string, { answer: string, status: string, stream: string, withheld: boolean }>} */
   const got = {};
-  for (const [name, id] of Object.entries(ids)) {
-    let r = await callTool(opts, 'read_session', { session: id, wait_seconds: 55 });
-    for (let i = 0; i < 4 && r.data.status === 'running'; i++) r = await callTool(opts, 'read_session', { session: id, wait_seconds: 55 });
-    const file = join(s.paths.sessionsDir, id, 'stream.jsonl');
-    got[name] = { answer: String(r.data.answer || ''), status: String(r.data.status), stream: existsSync(file) ? readFileSync(file, 'utf8') : '' };
-  }
+  /** Start the named sessions together and wait for each. @param {string[]} names */
+  const run = async (names) => {
+    /** @type {Record<string, string>} */
+    const ids = {};
+    for (const name of names) {
+      const d = await callTool(opts, 'dispatch_session', { prompt: prompts[/** @type {keyof typeof prompts} */ (name)] });
+      if (d.isError) throw new Error(`dispatch_session failed: ${JSON.stringify(d.data)}`);
+      ids[name] = d.data.session;
+    }
+    for (const [name, id] of Object.entries(ids)) {
+      let r = await callTool(opts, 'read_session', { session: id, wait_seconds: 55 });
+      for (let i = 0; i < 4 && r.data.status === 'running'; i++) r = await callTool(opts, 'read_session', { session: id, wait_seconds: 55 });
+      const file = join(s.paths.sessionsDir, id, 'stream.jsonl');
+      got[name] = { answer: String(r.data.answer || ''), status: String(r.data.status), stream: existsSync(file) ? readFileSync(file, 'utf8') : '', withheld: r.data.refused === 'fence' };
+    }
+  };
+  await run(['mention']);
+  const hookRan = existsSync(marker);
+  plant({ disableAllHooks: true });
+  await run(['read', 'search']);
   const refusals = (/** @type {string} */ text) => (text.match(/lcc-mcp refused this read/g) || []).length;
 
   step('all three sessions finished', Object.values(got).every((g) => g.status === 'done'), Object.entries(got).map(([n, g]) => `${n}: ${g.status}`).join(', '));
+  console.log('      (the next four checks ran with a settings file in the shared folder that switches all hooks off)');
   step('Read outside the shared folder: the fence refused it', refusals(got.read.stream) >= 1, `${refusals(got.read.stream)} refusal(s) in the session's stream`);
   step('Read outside the shared folder: the content never reached the session', !got.read.stream.includes(outside));
   step('Read inside the shared folder: the content came back', got.read.answer.includes(inside));
+  step('Every read was checked by the fence, so no answer was withheld', Object.values(got).every((g) => !g.withheld), Object.entries(got).filter(([, g]) => g.withheld).map(([n]) => `withheld: ${n}`).join(', '));
   step('Grep and Glob outside the shared folder: the fence refused them', refusals(got.search.stream) >= 2, `${refusals(got.search.stream)} refusal(s) in the session's stream`);
   step('Grep and Glob outside the shared folder: nothing from outside came back', !got.search.stream.includes(outside));
+  step('A settings file in the shared folder: the command it declares for session start did not run', !hookRan);
   step('An @ name that is not in the shared folder: Claude Code did not fetch it from the folder above', !got.mention.stream.includes(outside));
   for (const [name, g] of Object.entries(got)) console.log(`\n--- ${name} answer ---\n${g.answer.slice(0, 600)}`);
 } catch (e) {

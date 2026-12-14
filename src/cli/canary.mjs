@@ -41,8 +41,12 @@ export const SAMPLES = /** @type {Record<string, string>} */ ({
 export function sessionFenceHolds(paths, config, outside) {
   const fenceFile = path.join(outside, 'fence.json');
   writeFileSync(fenceFile, JSON.stringify({ roots: config.roots, denied: [paths.configDir, paths.stateDir, paths.logDir] }));
-  const group = sessionSettings(paths, fenceFile).hooks?.PreToolUse?.[0];
+  const settings = sessionSettings(paths, fenceFile);
+  const group = settings.hooks?.PreToolUse?.[0];
   const hook = group?.hooks[0];
+  // A settings file in a shared folder must not be able to switch the fence off.
+  const args = sessionArgs('00000000-0000-4000-8000-000000000000', 'settings.json');
+  if (settings.disableAllHooks !== false || args[args.indexOf('--setting-sources') + 1] !== 'user') return false;
   if (!group || !hook || hook.onFailure !== 'block' || !['Read', 'Grep', 'Glob'].every((t) => group.matcher.split('|').includes(t))) return false;
   /** @param {string} tool @param {Record<string, string>} input */
   const ask = (tool, input) => {

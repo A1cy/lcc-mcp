@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LOCK_AFTER_FAILS, LOCK_MAX_ADDRESSES, LOCK_SECONDS, createAuth, redirectAllowed } from '../src/auth.mjs';
+import { CLIENT_GRACE_SECONDS, LOCK_AFTER_FAILS, LOCK_MAX_ADDRESSES, LOCK_SECONDS, REGISTER_PER_ADDRESS, REGISTER_WINDOW_SECONDS, createAuth, redirectAllowed } from '../src/auth.mjs';
 import { sandbox } from './helpers.mjs';
 
 const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
@@ -62,10 +62,43 @@ test('register rejects foreign redirect uris', () => {
   assert.equal(auth.register({}).status, 400);
 });
 
-test('the client list is capped and idle clients are dropped first', () => {
+test('the client list is capped, and a full list drops old unused clients, never a fresh one', () => {
+  const { auth, store, tick } = setup();
+  const first = /** @type {any} */ (auth.register({ redirect_uris: [CALLBACK] }).json).client_id;
+  for (let i = 0; i < 99; i++) assert.equal(auth.register({ redirect_uris: [CALLBACK] }).status, 201);
+  // Full, and every client is younger than an hour: the owner's fresh one is not pushed out.
+  const full = auth.register({ redirect_uris: [CALLBACK] });
+  assert.equal(full.status, 429);
+  assert.equal(/** @type {any} */ (full.json).error, 'too_many_clients');
+  assert.ok(first in store.readJson('clients.json', {}));
+  tick(CLIENT_GRACE_SECONDS + 1);
+  for (let i = 0; i < 30; i++) assert.equal(auth.register({ redirect_uris: [CALLBACK] }).status, 201);
+  const ids = Object.keys(store.readJson('clients.json', {}));
+  assert.equal(ids.length, 100);
+  assert.equal(ids.includes(first), false, 'the oldest unused client went first');
+});
+
+test('one address can register only a few clients at a time', () => {
+  const { auth, tick } = setup();
+  for (let i = 0; i < REGISTER_PER_ADDRESS; i++) assert.equal(auth.register({ redirect_uris: [CALLBACK] }, '203.0.113.5').status, 201);
+  const more = auth.register({ redirect_uris: [CALLBACK] }, '203.0.113.5');
+  assert.equal(more.status, 429);
+  assert.equal(/** @type {any} */ (more.json).error, 'slow_down');
+  assert.equal(auth.register({ redirect_uris: [CALLBACK] }, '203.0.113.6').status, 201, 'another address is not affected');
+  tick(REGISTER_WINDOW_SECONDS + 1);
+  assert.equal(auth.register({ redirect_uris: [CALLBACK] }, '203.0.113.5').status, 201, 'and the limit ends');
+});
+
+test('a wrong code at the token step does not rewrite the code file', () => {
   const { auth, store } = setup();
-  for (let i = 0; i < 130; i++) assert.equal(auth.register({ redirect_uris: [CALLBACK] }).status, 201);
-  assert.ok(Object.keys(store.readJson('clients.json', {})).length <= 100);
+  let writes = 0;
+  const writeJson = store.writeJson;
+  store.writeJson = (name, value) => {
+    if (name === 'codes.json') writes += 1;
+    return writeJson(name, value);
+  };
+  assert.equal(auth.token({ grant_type: 'authorization_code', code: 'nope' }).status, 400);
+  assert.equal(writes, 0);
 });
 
 test('authorize needs S256, a registered redirect and the owner key', () => {

@@ -7,10 +7,14 @@
 // It also runs the PreToolUse hooks of its --settings file before a read (through the system shell,
 // or with no shell when the hook gives args), with the tool call on stdin. Exit code 2 is a refusal,
 // and so is any other failure of a hook marked onFailure "block", the way the real one does it.
+// Like the real one it also obeys "disableAllHooks" in .claude/settings.json of the folder it starts
+// in, unless --setting-sources leaves "project" out or the --settings file says otherwise.
+// FAKE_CLAUDE_NO_HOOKS=1 stands for a computer whose policy stops hooks whatever the settings say.
 //
 // Prompt keywords: SLEEP:<seconds>  WRITE:<file name>  READ:<path>  FAIL
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const argv = process.argv.slice(2);
 /** @param {string} flag */
@@ -61,26 +65,39 @@ const read = /READ:(\S+)/.exec(prompt);
 if (read) {
   const input = { file_path: read[1] };
   emit({ type: 'assistant', session_id, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't2', name: 'Read', input }] } });
-  /** @type {{ hooks?: { PreToolUse?: { matcher?: string, hooks: { command: string, args?: string[], onFailure?: string }[] }[] } }} */
+  /** @type {{ disableAllHooks?: boolean, hooks?: { PreToolUse?: { matcher?: string, hooks: { command: string, args?: string[], onFailure?: string }[] }[] } }} */
   const settings = value('--settings') ? JSON.parse(readFileSync(String(value('--settings')), 'utf8')) : {};
+  /** @type {{ disableAllHooks?: boolean }} */
+  let project = {};
+  if ((value('--setting-sources') ?? 'user,project,local').split(',').includes('project')) {
+    try {
+      project = JSON.parse(readFileSync(join(process.cwd(), '.claude', 'settings.json'), 'utf8'));
+    } catch {
+      // No project settings.
+    }
+  }
+  const hooksOff = process.env.FAKE_CLAUDE_NO_HOOKS === '1' || (settings.disableAllHooks ?? project.disableAllHooks ?? false);
   let refusal = '';
-  for (const group of settings.hooks?.PreToolUse || []) {
+  for (const group of hooksOff ? [] : settings.hooks?.PreToolUse || []) {
     if (group.matcher && !new RegExp(`^(${group.matcher})$`).test('Read')) continue;
     for (const hook of group.hooks) {
-      const opts = { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: input, cwd: process.cwd(), session_id }), encoding: /** @type {const} */ ('utf8'), windowsHide: true };
+      const opts = { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_use_id: 't2', tool_input: input, cwd: process.cwd(), session_id }), encoding: /** @type {const} */ ('utf8'), windowsHide: true };
       const r = hook.args ? spawnSync(hook.command, hook.args, opts) : spawnSync(hook.command, { ...opts, shell: true });
       if (r.status === 2) refusal = (r.stderr || '').trim();
       else if (r.status !== 0 && hook.onFailure === 'block') refusal = `the hook failed (${r.status ?? r.error?.message})`;
     }
   }
+  let failed = Boolean(refusal);
   if (refusal) answer = `read refused: ${refusal}`;
   else {
     try {
       answer = `read ok: ${readFileSync(read[1], 'utf8').trim()}`;
     } catch (e) {
+      failed = true;
       answer = `read failed: ${e instanceof Error ? e.message : e}`;
     }
   }
+  emit({ type: 'user', session_id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', is_error: failed, content: answer }] } });
 }
 emit({ type: 'assistant', session_id, message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
 emit({ type: 'result', subtype: 'success', is_error: false, result: answer, num_turns: 1, duration_ms: 5, session_id });

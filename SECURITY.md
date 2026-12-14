@@ -18,9 +18,9 @@ So the question for every default is: if Claude is tricked right now, how bad is
 
 - **The shell is off.** A tricked Claude gets "The shell tool is switched off on this computer" and nothing runs.
 - **`read_file` stays inside the folders you shared.** A path outside them is refused, and so is a link inside them that points outside. lcc-mcp's own config, keys and logs are never readable, even if you share your whole home folder.
-- **Dispatched sessions are read-only and fenced.** A session cannot write, edit or run commands. It reads only inside the shared folders, and a prompt that names an outside file is refused before the session starts. At most 3 run at once, 30 minutes each.
+- **Dispatched sessions are read-only and fenced.** A session cannot write, edit or run commands. It reads only inside the shared folders, and a prompt that names an outside file is refused before the session starts. A settings file inside a shared folder cannot switch the fence off, and a session that read anything the fence did not check gives no answer. At most 3 run at once, 30 minutes each.
 - **OAuth is the only way in.** There is no key in the URL. A token is stored as a hash, the owner key too, and 5 wrong keys from one address lock that address out for 15 minutes.
-- **The server listens on `127.0.0.1`.** Nothing on your network reaches it except through the tunnel you started.
+- **The server listens on `127.0.0.1`.** Nothing on your network reaches it except through the tunnel you started. It answers only to the address it is published as, so a web page that points its own domain at your computer gets a refusal.
 - **Every call is logged** to `calls.jsonl`, refused ones included, with the caller's address.
 - **`lcc-mcp off` refuses every call from the next one on**, and `lcc-mcp rotate` drops every token. A session that is already running finishes on its own.
 
@@ -34,14 +34,17 @@ So the question for every default is: if Claude is tricked right now, how bad is
 - **The shell can go anywhere your user can.** Its starting folder is fenced. A `cd` inside the command is not.
 - **Add-ons.** An add-on is code you loaded, running with your rights. Read it first.
 - **Your tunnel provider and Anthropic** both sit on the path and see traffic. lcc-mcp adds no third party, and it cannot remove those two.
-- **The owner key.** Whoever has it can connect. It is printed once; keep it like a password.
+- **The owner key.** Whoever has it can connect. It is printed once; keep it like a password. Type it only on the sign in page that opens after you add the connector yourself. Never type it into a link someone sent you: that link can belong to their Claude account.
 
 ## Known limits
 
 - The session fence needs Claude Code 2.1.295 or newer. `lcc-mcp doctor` checks the version.
 - On Windows the fence is tested against a stand-in for Claude Code. The real one has not been run against it.
 - On Windows a `%` in a folder path can expand when a `.cmd` program is started. Avoid shared folders with `%` in the name.
-- A request body past 2 MB is refused with a 413.
+- A request body is refused with a 413 past 16 KB before sign in and past 2 MB after it.
+- The session fence is a Claude Code hook. A policy on a managed computer can stop hooks (`allowManagedHooksOnly`). Then the answer of every dispatched session is withheld and `lcc-mcp doctor` names the policy. The session may still have read a file outside the shared folders before lcc-mcp ended it. What it read never reaches the caller.
+- The caller's address in the log and in the sign in lock is the one the tunnel writes in `X-Forwarded-For`. Behind a proxy of your own that leaves that header out, every caller shares one address, so one person's wrong keys lock everyone out for 15 minutes.
+- Anyone on the internet can register a sign in client, which is how Claude connects. One address gets 10 per 10 minutes and the list holds 100. A flood from many addresses can fill it for up to an hour, and a new connector cannot be added until it clears. Connectors that are already signed in keep working.
 
 ## Supported versions
 

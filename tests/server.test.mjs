@@ -2,6 +2,7 @@
 // The real thing over HTTP: sign in the way Claude does, then speak MCP.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { callTool, listTools, signIn } from '../src/oauth-client.mjs';
@@ -11,6 +12,33 @@ import { startServer } from './helpers.mjs';
 /** @param {string} file */
 function logLines(file) {
   return readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+}
+
+/**
+ * One request with every header as given, the Host header too, which fetch does not let a caller set.
+ * @param {number} port
+ * @param {{ method?: string, path?: string, headers?: Record<string, string>, body?: string }} [o]
+ * @returns {Promise<{ status: number, text: string, json: any }>}
+ */
+function raw(port, { method = 'GET', path = '/health', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => (text += d));
+      res.on('end', () => {
+        let json = null;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          // Not JSON: a page.
+        }
+        resolve({ status: res.statusCode || 0, text, json });
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
 }
 
 test('no token: 401 with a resource_metadata pointer', async () => {
@@ -175,6 +203,75 @@ test('the audit log takes the address the tunnel wrote, never the one the caller
     const lines = logLines(s.paths.callsLog).filter((l) => l.refused === 'no_bearer');
     assert.equal(lines[0].ip, '203.0.113.9');
     assert.equal(/[<>"\\]/.test(lines[1].ip), false);
+  } finally {
+    await s.close();
+  }
+});
+
+test('the server answers only to the name it is published as and to loopback names', async () => {
+  const s = await startServer();
+  try {
+    // A page on another domain that points its own name at 127.0.0.1 arrives with that name.
+    const other = await raw(s.port, { headers: { host: `evil.example:${s.port}` } });
+    assert.equal(other.status, 421);
+    assert.equal(other.json.error, 'wrong_host');
+    assert.equal((await raw(s.port, { method: 'POST', path: '/register', headers: { host: 'evil.example', 'content-type': 'application/json' }, body: '{}' })).status, 421);
+    assert.equal((await raw(s.port, { headers: { host: `localhost:${s.port}` } })).status, 200);
+    assert.equal((await raw(s.port, { headers: { host: `127.0.0.1:${s.port}` } })).status, 200);
+    assert.equal(logLines(s.paths.callsLog).filter((l) => l.refused === 'wrong_host').length, 2);
+  } finally {
+    await s.close();
+  }
+});
+
+test('the forwarded address is believed only on a request for the published name', async () => {
+  const s = await startServer({ config: { publicBase: 'https://bridge.example.com' } });
+  try {
+    const headers = { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.7, 203.0.113.9' };
+    await raw(s.port, { method: 'POST', path: '/mcp', headers: { ...headers, host: 'bridge.example.com' }, body: '{}' });
+    await raw(s.port, { method: 'POST', path: '/mcp', headers: { ...headers, host: `127.0.0.1:${s.port}` }, body: '{}' });
+    const lines = logLines(s.paths.callsLog).filter((l) => l.refused === 'no_bearer');
+    assert.equal(lines[0].ip, '203.0.113.9', 'through the tunnel: the entry the tunnel wrote');
+    assert.match(lines[1].ip, /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/, 'straight to the port: the header is ignored');
+  } finally {
+    await s.close();
+  }
+});
+
+test('a wrong key posted from another site is refused and does not count toward the lock', async () => {
+  const s = await startServer();
+  try {
+    const reg = await (await fetch(`${s.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] }) })).json();
+    const form = new URLSearchParams({
+      response_type: 'code',
+      client_id: reg.client_id,
+      redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+      code_challenge: 'x'.repeat(43),
+      code_challenge_method: 'S256',
+      owner_key: 'lcc_wrong',
+    }).toString();
+    const headers = { host: `127.0.0.1:${s.port}`, 'content-type': 'application/x-www-form-urlencoded' };
+    for (let i = 0; i < LOCK_AFTER_FAILS + 2; i++) {
+      const r = await raw(s.port, { method: 'POST', path: '/authorize', headers: { ...headers, 'sec-fetch-site': 'cross-site' }, body: form });
+      assert.equal(r.status, 403);
+      assert.match(r.text, /That came from another site/);
+    }
+    assert.equal((await raw(s.port, { method: 'POST', path: '/authorize', headers: { ...headers, 'sec-fetch-site': 'same-origin' }, body: form })).status, 401, "the server's own page still counts a wrong key");
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    assert.ok(accessToken, 'and the owner is not locked out');
+  } finally {
+    await s.close();
+  }
+});
+
+test('before sign in a body may only be small', async () => {
+  const s = await startServer();
+  try {
+    for (const path of ['/register', '/token', '/authorize']) {
+      const r = await raw(s.port, { method: 'POST', path, headers: { host: `127.0.0.1:${s.port}`, 'content-type': 'application/json' }, body: JSON.stringify({ pad: 'x'.repeat(20_000) }) });
+      assert.equal(r.status, 413, path);
+      assert.match(r.json.error_description, /at most 16000 bytes/);
+    }
   } finally {
     await s.close();
   }

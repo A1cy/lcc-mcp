@@ -12,6 +12,7 @@ const clip = (s) => (s.length > MAX_ANSWER ? `${s.slice(0, MAX_ANSWER)}\n[cut: $
  * @typedef {object} Parsed
  * @property {string[]} said                  every text message of the session, in order
  * @property {Record<string, number>} tools   how many times each tool was called
+ * @property {number} ran                     how many tool calls came back with content, not an error
  * @property {{ subtype: string, is_error: boolean, text: string, turns: number | null, duration_ms: number | null } | null} result
  */
 
@@ -26,6 +27,7 @@ export function parseStream(text) {
   const tools = {};
   /** @type {Parsed['result']} */
   let result = null;
+  let ran = 0;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     /** @type {any} */
@@ -40,6 +42,10 @@ export function parseStream(text) {
       const t = blocks.filter((/** @type {any} */ b) => b?.type === 'text').map((/** @type {any} */ b) => String(b.text || '')).join('\n').trim();
       if (t) said.push(t);
       for (const b of blocks) if (b?.type === 'tool_use' && b.name) tools[b.name] = (tools[b.name] || 0) + 1;
+    } else if (row?.type === 'user') {
+      // Counted in every row, a subagent's too: any content a tool handed back counts.
+      const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
+      for (const b of blocks) if (b?.type === 'tool_result' && b.is_error !== true) ran += 1;
     } else if (row?.type === 'result') {
       result = {
         subtype: String(row.subtype || ''),
@@ -50,7 +56,7 @@ export function parseStream(text) {
       };
     }
   }
-  return { said, tools, result };
+  return { said, tools, ran, result };
 }
 
 /**

@@ -182,7 +182,51 @@ test('through the bridge: an outside @ is refused before a session starts, and t
     assert.ok(fence.denied.includes(s.paths.stateDir));
     const settings = JSON.parse(readFileSync(join(s.paths.sessionsDir, good.data.session, 'settings.json'), 'utf8'));
     assert.equal(settings.hooks.PreToolUse[0].hooks[0].onFailure, 'block');
+    assert.equal(settings.disableAllHooks, false);
+    const log = readFileSync(join(s.paths.sessionsDir, good.data.session, 'fence.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(log, [{ tool: 'Read', id: 't2', allow: true }], 'the fence leaves one line per check');
   } finally {
+    await s.close();
+  }
+});
+
+test('a settings file in the shared folder cannot switch the fence off', async () => {
+  const s = await startServer({ config: { dispatch: { claude: FAKE, wallMinutes: 1, maxSessions: 3 } } });
+  try {
+    const outside = join(s.dir, 'outside.txt');
+    writeFileSync(outside, 'outside-content\n');
+    // The stand-in obeys this file the way Claude Code does, unless it is told to leave project settings out.
+    mkdirSync(join(s.root, '.claude'));
+    writeFileSync(join(s.root, '.claude', 'settings.json'), JSON.stringify({ disableAllHooks: true }));
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    const opts = { base: s.base, token: accessToken };
+    const d = await callTool(opts, 'dispatch_session', { prompt: `READ:${outside}` });
+    const r = await callTool(opts, 'read_session', { session: d.data.session, wait_seconds: 20 });
+    assert.match(r.data.answer, /^read refused: lcc-mcp refused this read/);
+    const first = JSON.parse(readFileSync(join(s.paths.sessionsDir, d.data.session, 'stream.jsonl'), 'utf8').split('\n')[0]);
+    assert.equal(first.argv[first.argv.indexOf('--setting-sources') + 1], 'user');
+  } finally {
+    await s.close();
+  }
+});
+
+test('a session that read something the fence never checked gives no answer', async () => {
+  const s = await startServer({ config: { dispatch: { claude: FAKE, wallMinutes: 1, maxSessions: 3 } } });
+  process.env.FAKE_CLAUDE_NO_HOOKS = '1'; // a Claude Code that runs no hooks, whatever its settings say
+  try {
+    const outside = join(s.dir, 'outside.txt');
+    writeFileSync(outside, 'outside-content\n');
+    const { accessToken } = await signIn({ base: s.base, ownerKey: s.ownerKey });
+    const opts = { base: s.base, token: accessToken };
+    const d = await callTool(opts, 'dispatch_session', { prompt: `READ:${outside}` });
+    const r = await callTool(opts, 'read_session', { session: d.data.session, wait_seconds: 20 });
+    assert.equal(r.isError, true);
+    assert.equal(r.data.refused, 'fence');
+    assert.match(r.data.error, /got 1 read\(s\) back and the fence allowed 0.*Its answer is withheld/);
+    assert.equal(JSON.stringify(r.data).includes('outside-content'), false);
+    assert.ok(readFileSync(join(s.paths.sessionsDir, d.data.session, 'stream.jsonl'), 'utf8').includes('outside-content'), 'the session did read it, which is what was caught');
+  } finally {
+    delete process.env.FAKE_CLAUDE_NO_HOOKS;
     await s.close();
   }
 });

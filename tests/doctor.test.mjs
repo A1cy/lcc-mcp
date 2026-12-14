@@ -1,7 +1,9 @@
 // @ts-check
 // `npm run doctor:test`: a healthy install, then the four failures doctor must name with a fix line.
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { runCommand } from '../src/install/service.mjs';
 import { runDoctor } from '../src/cli/doctor.mjs';
@@ -94,6 +96,21 @@ test('failure 2b: a Claude Code too old to fence its sessions', async () => {
     const unknown = await runDoctor({ paths: i.paths, env: i.env, run: silent });
     assert.deepEqual(failed(unknown), []);
     assert.match(finding(unknown, 'Claude Code')?.detail || '', /its version could not be read/);
+  } finally {
+    await i.cleanup();
+  }
+});
+
+test('failure 2c: a policy on the computer that stops Claude Code from running the fence', async () => {
+  const i = await install(['--tunnel', 'none']);
+  try {
+    const policy = join(tempDir('lcc-policy-'), 'managed-settings.json');
+    writeFileSync(policy, JSON.stringify({ allowManagedHooksOnly: true }));
+    const report = await runDoctor({ paths: i.paths, env: i.env, policy });
+    assert.deepEqual(failed(report), ['Claude Code policy']);
+    assert.match(finding(report, 'Claude Code policy')?.detail || '', /sets allowManagedHooksOnly, so Claude Code will not run the fence/);
+    writeFileSync(policy, JSON.stringify({ permissions: { deny: [] } }));
+    assert.deepEqual(failed(await runDoctor({ paths: i.paths, env: i.env, policy })), [], 'a policy that leaves hooks alone is fine');
   } finally {
     await i.cleanup();
   }

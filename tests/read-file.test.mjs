@@ -1,11 +1,11 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseConfig } from '../src/config.mjs';
-import { readFileTool, resolveAllowed } from '../src/tools/read-file.mjs';
+import { Changed, readFileTool, readHead, resolveAllowed } from '../src/tools/read-file.mjs';
 import { sandbox } from './helpers.mjs';
 
 /** @param {Record<string, unknown>} [extra] */
@@ -73,6 +73,26 @@ test('a symlink inside the root that points outside is refused', { skip: process
   const r = call({ path: 'link.txt' });
   assert.equal(r.ok, false);
   assert.equal(r.refused, 'fence');
+});
+
+test('a link in a listing is shown as a link, with nothing about the file it points at', { skip: process.platform === 'win32' }, () => {
+  const { call, root, dir } = setup();
+  symlinkSync(join(dir, 'outside.txt'), join(root, 'link.txt'));
+  const row = call({ path: root }).entries.find((/** @type {any} */ e) => e.name === 'link.txt');
+  assert.equal(row.type, 'link');
+  assert.equal('size' in row, false);
+});
+
+test('a file swapped after the fence checked it is not read', () => {
+  const { root, dir } = setup();
+  const checked = statSync(join(root, 'hello.txt'));
+  assert.equal(readHead(join(root, 'hello.txt'), 100, checked).toString(), 'hello world\n');
+  // Another file now sits where the checked one was.
+  assert.throws(() => readHead(join(dir, 'outside.txt'), 100, checked), Changed);
+  if (process.platform !== 'win32') {
+    symlinkSync(join(dir, 'outside.txt'), join(root, 'swapped.txt'));
+    assert.throws(() => readHead(join(root, 'swapped.txt'), 100, checked), Changed, 'a link at the last step is not followed');
+  }
 });
 
 test("the bridge's own folder is never readable, even when a root contains it", () => {

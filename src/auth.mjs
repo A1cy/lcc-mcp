@@ -11,6 +11,11 @@ const ACCESS_TTL = 3600;
 const REFRESH_TTL = 90 * 24 * 3600;
 const CODE_TTL = 300;
 const MAX_CLIENTS = 100;
+/** A client this young may be in the middle of its first sign in, so a full list never drops it. */
+export const CLIENT_GRACE_SECONDS = 60 * 60;
+/** New clients one address may register in REGISTER_WINDOW_SECONDS. Too few to fill the list inside the grace time. */
+export const REGISTER_PER_ADDRESS = 10;
+export const REGISTER_WINDOW_SECONDS = 10 * 60;
 export const LOCK_AFTER_FAILS = 5;
 export const LOCK_SECONDS = 15 * 60;
 export const LOCK_MAX_ADDRESSES = 500;
@@ -53,6 +58,8 @@ function esc(s) {
 export function createAuth({ store, publicBase, now = () => Math.floor(Date.now() / 1000) }) {
   const base = publicBase.replace(/\/+$/, '');
   const resource = `${base}/mcp`;
+  /** New clients per address, kept in memory: a restart forgets it. @type {Map<string, { since: number, count: number }>} */
+  const recent = new Map();
 
   function protectedResourceMetadata() {
     return {
@@ -79,11 +86,13 @@ export function createAuth({ store, publicBase, now = () => Math.floor(Date.now(
   }
 
   /**
-   * Dynamic client registration. Open to the internet by design, so the list is capped.
+   * Dynamic client registration. Open to the internet by design, so the list is capped, one
+   * address can add only a few at a time, and a full list drops old unused clients only.
    * @param {Record<string, unknown>} body
+   * @param {string} [address]   where the request came from. Without one, the per address limit is off.
    * @returns {JsonReply}
    */
-  function register(body) {
+  function register(body, address) {
     const uris = Array.isArray(body?.redirect_uris) ? body.redirect_uris.map(String) : [];
     if (!uris.length || !uris.every(redirectAllowed)) {
       return {
@@ -91,12 +100,25 @@ export function createAuth({ store, publicBase, now = () => Math.floor(Date.now(
         json: { error: 'invalid_redirect_uri', error_description: 'only the Claude callback or a loopback redirect is accepted' },
       };
     }
+    if (address !== undefined) {
+      const t = now();
+      if (recent.size > LOCK_MAX_ADDRESSES) for (const [k, v] of recent) if (v.since + REGISTER_WINDOW_SECONDS <= t) recent.delete(k);
+      if (recent.size > LOCK_MAX_ADDRESSES) recent.clear();
+      const bucket = lockBucket(address);
+      const seen = recent.get(bucket);
+      const entry = seen && seen.since + REGISTER_WINDOW_SECONDS > t ? seen : { since: t, count: 0 };
+      entry.count += 1;
+      recent.set(bucket, entry);
+      if (entry.count > REGISTER_PER_ADDRESS) {
+        return { status: 429, json: { error: 'slow_down', error_description: `too many new clients from one address, try again in ${Math.ceil(REGISTER_WINDOW_SECONDS / 60)} minutes` } };
+      }
+    }
     const clients = store.readJson('clients.json', /** @type {Clients} */ ({}));
     const ids = Object.keys(clients);
     if (ids.length >= MAX_CLIENTS) {
       const tokens = store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
       const live = new Set([...Object.values(tokens.access), ...Object.values(tokens.refresh)].map((t) => t.client_id));
-      const idle = ids.filter((id) => !live.has(id)).sort((a, b) => clients[a].created - clients[b].created);
+      const idle = ids.filter((id) => !live.has(id) && clients[id].created + CLIENT_GRACE_SECONDS <= now()).sort((a, b) => clients[a].created - clients[b].created);
       for (const id of idle.slice(0, Math.max(1, ids.length - MAX_CLIENTS + 1))) delete clients[id];
       if (Object.keys(clients).length >= MAX_CLIENTS) {
         return { status: 429, json: { error: 'too_many_clients', error_description: 'the client list is full' } };
@@ -293,8 +315,10 @@ ${hidden}<input type="password" name="owner_key" autocomplete="off" autofocus><b
       const codes = store.readJson('codes.json', /** @type {Record<string, { client_id: string, redirect_uri: string, challenge: string, exp: number }>} */ ({}));
       const h = sha(form.code || '');
       const c = codes[h];
-      delete codes[h];
-      store.writeJson('codes.json', codes);
+      if (c) {
+        delete codes[h];
+        store.writeJson('codes.json', codes);
+      }
       if (!c || c.exp < now()) return bad('invalid_grant', 'code unknown or expired');
       if (c.client_id !== form.client_id || c.redirect_uri !== form.redirect_uri) return bad('invalid_grant', 'client or redirect mismatch');
       const challenge = createHash('sha256').update(String(form.code_verifier || '')).digest('base64url');

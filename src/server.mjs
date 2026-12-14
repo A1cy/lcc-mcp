@@ -1,7 +1,8 @@
 // @ts-check
 // The HTTP server: remote MCP over Streamable HTTP (stateless), the OAuth endpoints, /health, the
 // off switch and the audit log. It listens on 127.0.0.1 only. A tunnel the owner runs is the one way
-// the internet reaches it.
+// the internet reaches it. It answers only to the host name it is published as and to loopback
+// names, so a web page that points its own domain at 127.0.0.1 gets nothing.
 import http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -10,6 +11,8 @@ import { createSessions } from './sessions/dispatch.mjs';
 import { buildTools } from './tools/index.mjs';
 
 const MAX_BODY = 2_000_000;
+/** Before sign in a body is a small form. Anyone on the internet can send one, so the limit is low. */
+const MAX_OPEN_BODY = 16_000;
 const PAGE_HEADERS = {
   'x-frame-options': 'DENY',
   'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
@@ -49,18 +52,19 @@ class BodyTooLarge extends Error {}
  * The request body as text. A body past the limit rejects with BodyTooLarge and the connection is
  * left open, so the caller can still be told why (refuseLarge).
  * @param {http.IncomingMessage} req
+ * @param {number} [limit]
  * @returns {Promise<string>}
  */
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
-    if (Number(req.headers['content-length']) > MAX_BODY) return reject(new BodyTooLarge('body too large'));
+    if (Number(req.headers['content-length']) > limit) return reject(new BodyTooLarge('body too large'));
     /** @type {Buffer[]} */
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
-      if (size > MAX_BODY) return; // already refused: the rest falls away
+      if (size > limit) return; // already refused: the rest falls away
       size += c.length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
         chunks.length = 0;
         return reject(new BodyTooLarge('body too large'));
       }
@@ -76,13 +80,14 @@ function readBody(req) {
  * read the answer, and then the connection is closed.
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
+ * @param {number} [limit]
  */
-function refuseLarge(req, res) {
+function refuseLarge(req, res, limit = MAX_BODY) {
   req.resume();
   res.on('finish', () => {
     if (!req.complete) setTimeout(() => req.destroy(), 1000).unref();
   });
-  send(res, 413, { error: 'body_too_large', error_description: `A request body may be at most ${MAX_BODY} bytes.` });
+  send(res, 413, { error: 'body_too_large', error_description: `A request body here may be at most ${limit} bytes.` });
 }
 
 /**
@@ -103,17 +108,35 @@ function parseForm(raw, type) {
 }
 
 /**
- * The caller's address for the audit log. The server only listens on loopback, so its peer is the
- * tunnel, and the last X-Forwarded-For entry is the one the tunnel wrote. Earlier entries come from
- * the caller and can say anything, so they are never used.
+ * The caller's address, for the audit log and the sign in lock. The server only listens on
+ * loopback, so its peer is the tunnel, and the last X-Forwarded-For entry is the one the tunnel
+ * wrote. Earlier entries come from the caller and can say anything, so they are never used. A
+ * request that did not come for the published host name did not come through the tunnel, so its
+ * header is not believed at all (viaTunnel false).
  * @param {http.IncomingMessage} req
+ * @param {boolean} [viaTunnel]
  */
-export function clientAddress(req) {
+export function clientAddress(req, viaTunnel = true) {
   const peer = req.socket.remoteAddress || '';
   const loopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-  const ip = loopback && forwarded.length ? forwarded[forwarded.length - 1] : peer;
+  const ip = viaTunnel && loopback && forwarded.length ? forwarded[forwarded.length - 1] : peer;
   return ip.replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
+}
+
+const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * Who a request was sent to: the published host name, a loopback name, or neither. Ports are left
+ * out of the comparison, since a proxy may add or drop one and no other site can share the name.
+ * @param {http.IncomingMessage} req
+ * @param {string} publicHostname   lower case, as URL.hostname gives it
+ * @returns {'public' | 'loopback' | null}
+ */
+export function askedFor(req, publicHostname) {
+  const name = String(req.headers.host || '').trim().toLowerCase().replace(/:\d+$/, '');
+  if (name === publicHostname) return 'public';
+  return LOOPBACK_NAMES.has(name) ? 'loopback' : null;
 }
 
 /** @param {unknown} s */
@@ -137,6 +160,7 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
   const sessions = createSessions({ config, paths: store.paths });
   const toolList = buildTools({ config, store, sessions, version, startedAt, extra: addons?.tools, alsoDeny });
   const basePath = new URL(config.publicBase).pathname.replace(/\/+$/, '');
+  const publicHostname = new URL(config.publicBase).hostname.toLowerCase();
   const shell = config.shell.enabled ? `shell runs commands in ${config.shell.program}.` : 'The shell tool is switched off on this computer.';
   const instructions =
     `lcc-mcp: tools that run on the owner's own computer. read_file reads inside the folders the owner shared (${config.roots.join(', ') || 'none yet'}). ` +
@@ -214,8 +238,13 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
     const url = new URL(req.url || '/', 'http://local');
     let path = url.pathname;
     if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
-    const ip = clientAddress(req);
+    const target = askedFor(req, publicHostname);
+    const ip = clientAddress(req, target === 'public');
     try {
+      if (!target) {
+        store.logCall({ refused: 'wrong_host', path, ip });
+        return send(res, 421, { error: 'wrong_host', error_description: `This server is published as ${publicHostname} and answers to no other host name. If its address changed, set "publicBase" in the lcc-mcp config file.` });
+      }
       if (path === '/health') return send(res, 200, { ok: true, name: 'lcc-mcp', version, off: store.isOff() });
       if (store.isOff()) {
         store.logCall({ refused: 'off_switch', path, ip });
@@ -226,15 +255,22 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
         return send(res, 200, auth.authServerMetadata());
       }
       if (path === '/register' && req.method === 'POST') {
-        const r = auth.register(parseForm(await readBody(req), req.headers['content-type']));
-        store.logCall({ oauth: 'register', ok: r.status === 201, ip });
+        const r = auth.register(parseForm(await readBody(req, MAX_OPEN_BODY), req.headers['content-type']), ip);
+        store.logCall({ oauth: 'register', ok: r.status === 201, ...(r.status === 429 ? { refused: r.json.error } : {}), ip });
         return send(res, r.status, r.json);
       }
       if (path === '/authorize' && (req.method === 'GET' || req.method === 'POST')) {
-        const params = req.method === 'POST' ? parseForm(await readBody(req), req.headers['content-type']) : Object.fromEntries(url.searchParams);
+        const params = req.method === 'POST' ? parseForm(await readBody(req, MAX_OPEN_BODY), req.headers['content-type']) : Object.fromEntries(url.searchParams);
         const err = auth.validateAuthorize(params);
         if (err) return send(res, 400, `<!doctype html><p>${escHtml(err)}</p>`);
         if (req.method !== 'POST') return send(res, 200, auth.consentPage(params));
+        // The key is only taken from this server's own page. Another site that makes a browser post
+        // here could burn the wrong key count of whoever is looking at it, so it is not counted.
+        const from = String(req.headers['sec-fetch-site'] || '');
+        if (from && from !== 'same-origin' && from !== 'none') {
+          store.logCall({ oauth: 'authorize', ok: false, refused: 'cross_site', ip });
+          return send(res, 403, auth.consentPage(params, 'That came from another site. Type the owner key on this page.'));
+        }
         const r = auth.approve(params, ip);
         if ('error' in r) {
           store.logCall({ oauth: 'authorize', ok: false, ...(r.locked ? { refused: 'locked' } : {}), ip });
@@ -244,7 +280,7 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
         return send(res, 302, '', { location: r.redirect });
       }
       if (path === '/token' && req.method === 'POST') {
-        const r = auth.token(parseForm(await readBody(req), req.headers['content-type']));
+        const r = auth.token(parseForm(await readBody(req, MAX_OPEN_BODY), req.headers['content-type']));
         store.logCall({ oauth: `token:${r.status === 200 ? 'ok' : r.json.error}`, ip });
         return send(res, r.status, r.json);
       }
@@ -261,12 +297,18 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
     } catch (e) {
       if (e instanceof BodyTooLarge && !res.headersSent) {
         store.logCall({ refused: 'body_too_large', path, ip });
-        return refuseLarge(req, res);
+        return refuseLarge(req, res, MAX_OPEN_BODY);
       }
       store.logCall({ error: e instanceof Error ? e.message : String(e), path, ip });
       if (!res.headersSent) send(res, 500, { error: 'server_error' });
     }
   });
+
+  // The peer is always the tunnel on this computer. A caller that sends its request a byte at a
+  // time, or opens connections and says nothing, is dropped instead of held.
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 60_000;
+  server.maxConnections = 512;
 
   return { server, auth, tools: toolList, sessions, config, buildServer };
 }

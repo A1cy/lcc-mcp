@@ -1,6 +1,7 @@
 // @ts-check
 // lcc-mcp doctor: look at every link between Claude and this computer, and for each broken one
 // print what is wrong and the exact line that fixes it.
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '../config.mjs';
 import { recordedService, runCommand } from '../install/service.mjs';
@@ -15,6 +16,18 @@ import { currentBase, readTunnelState } from './supervise.mjs';
 
 /** The first Claude Code that can run a hook which refuses when the hook itself fails. */
 export const MIN_CLAUDE_CODE = [2, 1, 295];
+
+/**
+ * Where an organisation puts settings no user can override. A policy there can stop Claude Code
+ * from running hooks, and the fence of a dispatched session is a hook.
+ * @param {NodeJS.Platform} platform
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function policyFile(platform, env) {
+  if (platform === 'darwin') return '/Library/Application Support/ClaudeCode/managed-settings.json';
+  if (platform === 'win32') return path.win32.join(env.ProgramFiles || 'C:\\Program Files', 'ClaudeCode', 'managed-settings.json');
+  return '/etc/claude-code/managed-settings.json';
+}
 
 /**
  * Walk the same discovery steps Claude takes before it can sign in.
@@ -44,9 +57,10 @@ async function signInProblem(base, fetchImpl) {
  * @param {typeof fetch} [opts.fetchImpl]
  * @param {import('../install/service.mjs').Runner} [opts.run]
  * @param {NodeJS.Platform} [opts.platform]
+ * @param {string} [opts.policy]   the Claude Code policy file to look at, for tests
  * @returns {Promise<{ ok: boolean, findings: Finding[], connectorUrl: string | null }>}
  */
-export async function runDoctor({ paths, env = process.env, fetchImpl = fetch, run = runCommand, platform = process.platform }) {
+export async function runDoctor({ paths, env = process.env, fetchImpl = fetch, run = runCommand, platform = process.platform, policy = policyFile(platform, env) }) {
   /** @type {Finding[]} */
   const findings = [];
   /** @param {string} name @param {string} detail */
@@ -112,6 +126,21 @@ export async function runDoctor({ paths, env = process.env, fetchImpl = fetch, r
       );
     } else {
       pass('Claude Code', `${config.dispatch.claude}${version ? `, version ${version.join('.')}` : ' (its version could not be read)'}`);
+    }
+    /** @type {Record<string, unknown>} */
+    let managed = {};
+    try {
+      managed = JSON.parse(readFileSync(policy, 'utf8')) || {};
+    } catch {
+      // No policy file, which is the usual case.
+    }
+    const stops = ['allowManagedHooksOnly', 'disableAllHooks'].filter((k) => managed[k] === true);
+    if (stops.length) {
+      fail(
+        'Claude Code policy',
+        `A policy on this computer (${policy}) sets ${stops.join(' and ')}, so Claude Code will not run the fence of a dispatched session. lcc-mcp withholds the answer of every session that reads without it, so dispatch_session cannot work here.`,
+        `Ask whoever manages this computer to lift it, or leave dispatch_session unused. read_file and status are not affected.`,
+      );
     }
   } else {
     fail(
