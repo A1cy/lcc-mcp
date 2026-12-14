@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// @ts-check
+// The fence around a dispatched session. Claude Code runs this before every Read, Grep and Glob of
+// a session lcc-mcp started (a PreToolUse hook in that session's settings file). A path outside the
+// folders the owner shared, or inside lcc-mcp's own folder, is refused before the tool runs.
+//
+//   node fence-hook.mjs <fence.json>      the tool call arrives as JSON on stdin
+//   exit 0  the call may go on
+//   exit 2  the call is refused, and the reason on stderr is shown to the session
+//
+// Anything this script cannot read or understand is refused.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { resolveAllowed } from '../tools/read-file.mjs';
+
+export const FENCED_TOOLS = ['Read', 'Grep', 'Glob'];
+const GLOB_CHARS = /[*?[\]{}]/;
+
+/**
+ * @param {string} pattern
+ * @returns {boolean}
+ */
+function climbs(pattern) {
+  return String(pattern).split(/[\\/]/).includes('..');
+}
+
+/**
+ * The folder a glob pattern starts from when it is absolute, or null when it is relative.
+ * @param {string} pattern
+ * @returns {string | null}
+ */
+function globBase(pattern) {
+  const p = String(pattern);
+  if (!path.isAbsolute(p) && !p.startsWith('~')) return null;
+  const parts = p.split(/[\\/]/);
+  const at = parts.findIndex((part) => GLOB_CHARS.test(part));
+  const fixed = at === -1 ? parts : parts.slice(0, at);
+  return fixed.join('/') || '/';
+}
+
+/**
+ * @param {unknown} call                                    what Claude Code sends a PreToolUse hook
+ * @param {{ roots: string[], denied: string[] }} fence
+ * @returns {{ allow: true } | { allow: false, reason: string }}
+ */
+export function decide(call, fence) {
+  const c = /** @type {{ tool_name?: unknown, tool_input?: Record<string, unknown>, cwd?: unknown }} */ (call && typeof call === 'object' ? call : {});
+  const tool = String(c.tool_name || '');
+  const input = c.tool_input && typeof c.tool_input === 'object' ? c.tool_input : {};
+  const cwd = String(c.cwd || fence.roots[0] || '');
+  if (!FENCED_TOOLS.includes(tool)) return { allow: false, reason: `The tool ${tool || '(none)'} is not one a dispatched session may use.` };
+
+  /** @type {string[]} */
+  const targets = [];
+  if (tool === 'Read') {
+    if (!input.file_path) return { allow: false, reason: 'No file was named.' };
+    targets.push(String(input.file_path));
+  } else {
+    targets.push(String(input.path || cwd));
+    // Grep's pattern is text to look for. Its glob, and Glob's pattern, choose files.
+    const filePatterns = tool === 'Glob' ? [input.pattern] : [input.glob];
+    for (const pattern of filePatterns.filter(Boolean)) {
+      if (climbs(String(pattern))) return { allow: false, reason: 'A pattern may not climb out of its folder with "..".' };
+      const base = globBase(String(pattern));
+      if (base) targets.push(base);
+    }
+  }
+  for (const target of targets) {
+    const absolute = path.isAbsolute(target) || target.startsWith('~') ? target : path.resolve(cwd, target);
+    const allowed = resolveAllowed(absolute, fence.roots, fence.denied);
+    // A path inside the shared folders that is not there yet is the tool's own "not found" to report.
+    if (!allowed.ok && !allowed.missing) return { allow: false, reason: allowed.reason };
+  }
+  return { allow: true };
+}
+
+/** @returns {Promise<string>} */
+function readStdin() {
+  return new Promise((resolve) => {
+    let text = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (d) => (text += d));
+    process.stdin.on('end', () => resolve(text));
+    process.stdin.on('error', () => resolve(text));
+  });
+}
+
+async function main() {
+  /** @type {{ allow: true } | { allow: false, reason: string }} */
+  let verdict;
+  try {
+    const fence = JSON.parse(readFileSync(String(process.argv[2]), 'utf8'));
+    if (!Array.isArray(fence.roots) || !Array.isArray(fence.denied)) throw new Error('the fence file is not complete');
+    verdict = decide(JSON.parse(await readStdin()), fence);
+  } catch (e) {
+    verdict = { allow: false, reason: `The fence could not be checked (${e instanceof Error ? e.message : e}).` };
+  }
+  if (verdict.allow) process.exit(0);
+  process.stderr.write(`lcc-mcp refused this read: ${verdict.reason} A dispatched session reads only inside the folders the owner shared. Do not look for another way to the same file. Say in your answer that it was refused.\n`);
+  process.exit(2);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LOCK_AFTER_FAILS, LOCK_SECONDS, createAuth, redirectAllowed } from '../src/auth.mjs';
+import { LOCK_AFTER_FAILS, LOCK_MAX_ADDRESSES, LOCK_SECONDS, createAuth, redirectAllowed } from '../src/auth.mjs';
 import { sandbox } from './helpers.mjs';
 
 const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
@@ -122,6 +122,53 @@ test('wrong keys lock sign in, and the right key is refused until the lock ends'
   tick(LOCK_SECONDS + 1);
   assert.equal(auth.lockedFor(), 0);
   assert.ok('redirect' in auth.approve({ ...params, owner_key: key }), 'the right key works after the lock');
+});
+
+test('the lock is per address: wrong keys from one place do not lock the owner out elsewhere', () => {
+  const { auth, key, tick } = setup();
+  const { params } = flow(auth);
+  const stranger = '203.0.113.9';
+  const owner = '198.51.100.4';
+  for (let i = 0; i < LOCK_AFTER_FAILS; i++) auth.approve({ ...params, owner_key: `wrong-${i}` }, stranger);
+  assert.ok(auth.lockedFor(stranger) > 0, 'the stranger is locked');
+  assert.equal(auth.lockedFor(owner), 0);
+  assert.ok('redirect' in auth.approve({ ...params, owner_key: key }, owner), 'the owner signs in from another address');
+  const again = auth.approve({ ...flow(auth).params, owner_key: key }, stranger);
+  assert.ok('error' in again && again.locked, 'the right key is still refused from the locked address');
+  tick(LOCK_SECONDS + 1);
+  assert.equal(auth.lockedFor(stranger), 0);
+});
+
+test('one IPv6 network counts as one address, and a mapped IPv4 address is that IPv4 address', () => {
+  const { auth, tick } = setup();
+  const { params } = flow(auth);
+  for (let i = 0; i < LOCK_AFTER_FAILS; i++) auth.approve({ ...params, owner_key: 'wrong' }, `2001:db8:1:2::${i + 1}`);
+  assert.ok(auth.lockedFor('2001:db8:1:2:aaaa:bbbb:cccc:dddd') > 0, 'same /64');
+  assert.ok(auth.lockedFor('2001:0db8:0001:0002::9') > 0, 'same /64 written with leading zeros');
+  assert.equal(auth.lockedFor('2001:db8:1:3::1'), 0, 'the next /64 is someone else');
+  tick(LOCK_SECONDS + 1);
+  for (let i = 0; i < LOCK_AFTER_FAILS; i++) auth.approve({ ...params, owner_key: 'wrong' }, '::ffff:192.0.2.7');
+  assert.ok(auth.lockedFor('192.0.2.7') > 0);
+});
+
+test('a right key clears the count for its address, and the lock file stays small', () => {
+  const { auth, key, paths, tick } = setup();
+  const { params } = flow(auth);
+  auth.approve({ ...params, owner_key: 'wrong' }, '192.0.2.1');
+  assert.ok('redirect' in auth.approve({ ...params, owner_key: key }, '192.0.2.1'));
+  for (let i = 0; i < LOCK_AFTER_FAILS - 1; i++) {
+    const r = auth.approve({ ...flow(auth).params, owner_key: 'wrong' }, '192.0.2.1');
+    assert.ok('error' in r && !r.locked, 'the count started again from zero');
+  }
+  for (let i = 0; i < LOCK_MAX_ADDRESSES + 50; i++) {
+    tick(1);
+    auth.approve({ ...params, owner_key: 'wrong' }, `10.${i >> 8}.${i & 255}.1`);
+  }
+  const file = JSON.parse(readFileSync(join(paths.stateDir, 'lock.json'), 'utf8'));
+  assert.ok(Object.keys(file).length <= LOCK_MAX_ADDRESSES);
+  tick(LOCK_SECONDS + 1);
+  auth.approve({ ...params, owner_key: 'wrong' }, '192.0.2.200');
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(paths.stateDir, 'lock.json'), 'utf8'))), ['192.0.2.200'], 'old counts are forgotten');
 });
 
 test('a right key resets the wrong key count', () => {

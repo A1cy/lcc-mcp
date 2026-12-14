@@ -3,7 +3,7 @@
 import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { expandHome, isInside } from '../paths.mjs';
+import { LOOSE_CASE, expandHome, isInside } from '../paths.mjs';
 import { checkRules } from '../rules.mjs';
 
 const DEFAULT_BYTES = 200_000;
@@ -29,9 +29,10 @@ function real(p) {
  * @param {string} input
  * @param {string[]} roots     as written in the config
  * @param {string[]} denied    folders that are never readable: the bridge's own config and state
- * @returns {{ ok: true, path: string } | { ok: false, reason: string }}
+ * @param {boolean} [loose]     true where the disk may ignore letter case (macOS)
+ * @returns {{ ok: true, path: string } | { ok: false, reason: string, missing?: boolean }}
  */
-export function resolveAllowed(input, roots, denied) {
+export function resolveAllowed(input, roots, denied, loose = LOOSE_CASE) {
   if (!roots.length) return { ok: false, reason: 'No folders are shared. Add one to "roots" in the lcc-mcp config file.' };
   const rootPaths = roots.map((r) => real(path.resolve(expandHome(r))));
   const expanded = expandHome(String(input || '').trim());
@@ -40,12 +41,15 @@ export function resolveAllowed(input, roots, denied) {
   const outside = `That path is outside the shared folders (${roots.join(', ')}).`;
 
   // Check the path as written first, so a refusal never reveals whether something exists elsewhere.
-  if (deniedPaths.some((d) => isInside(d, lexical)) || denied.some((d) => isInside(path.resolve(d), lexical))) {
+  // Where the disk may ignore case, the bridge's own folder is refused in any spelling.
+  if ([...deniedPaths, ...denied.map((d) => path.resolve(d))].some((d) => isInside(d, lexical, path, loose))) {
     return { ok: false, reason: "That path is inside lcc-mcp's own folder, which is never readable through the bridge." };
   }
-  const lexicalRoots = roots.map((r) => path.resolve(expandHome(r)));
-  if (![...rootPaths, ...lexicalRoots].some((r) => isInside(r, lexical))) return { ok: false, reason: outside };
-  if (!existsSync(lexical)) return { ok: false, reason: 'No such file or folder.' };
+  const typedRoots = [...rootPaths, ...roots.map((r) => path.resolve(expandHome(r)))];
+  const exact = typedRoots.some((r) => isInside(r, lexical));
+  if (!exact && !(loose && typedRoots.some((r) => isInside(r, lexical, path, true)))) return { ok: false, reason: outside };
+  // A spelling that only matches with case folded gets "outside" when nothing is there, never "no such file".
+  if (!existsSync(lexical)) return exact ? { ok: false, reason: 'No such file or folder.', missing: true } : { ok: false, reason: outside };
 
   const target = realpathSync.native(lexical);
   if (deniedPaths.some((d) => isInside(d, target))) {

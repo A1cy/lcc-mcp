@@ -3,10 +3,9 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import path from 'node:path';
 import { z } from 'zod';
-import { expandHome } from '../paths.mjs';
 import { checkRules } from '../rules.mjs';
+import { resolveAllowed } from './read-file.mjs';
 
 const MAX_OUT = 100_000;
 
@@ -37,12 +36,13 @@ export function shellCommand(program, command) {
  */
 export function shellTool(config, paths) {
   const { enabled, program, timeoutSeconds } = config.shell;
+  const denied = [...new Set([paths.configDir, paths.stateDir, paths.logDir])];
   const howToEnable = `The owner turns it on by setting "shell": { "enabled": true } in ${paths.configFile}, then running: lcc-mcp restart`;
   return {
     name: 'shell',
     title: enabled ? `Run a command (${program})` : 'Run a command (switched off)',
     description: enabled
-      ? `Run one command line on the owner's computer in ${program} and return its exit code and output. It starts in the first shared folder unless cwd says otherwise. ` +
+      ? `Run one command line on the owner's computer in ${program} and return its exit code and output. It starts in the first shared folder, or in cwd, which must be inside a shared folder. ` +
         `These rules refuse a command before it runs: ${config.rules.filter((r) => !r.tools || r.tools.includes('shell')).map((r) => r.name).join(', ') || '(none)'}. ` +
         `Default time limit ${timeoutSeconds} seconds.`
       : `Switched off on this computer, so every call is refused. ${howToEnable} When on, it runs commands in ${program}.`,
@@ -56,8 +56,15 @@ export function shellTool(config, paths) {
       if (rule) {
         return { ok: false, refused: `rule:${rule.name}`, error: `Refused by the rule "${rule.name}" in the lcc-mcp config file. Do not rephrase the command to get around it. Tell the owner.` };
       }
-      const firstRoot = config.roots[0] ? path.resolve(expandHome(config.roots[0])) : homedir();
-      const cwd = args.cwd ? path.resolve(firstRoot, expandHome(String(args.cwd))) : firstRoot;
+      // The command starts in a shared folder and nowhere else. With no shared folder it starts in the home folder.
+      let cwd = homedir();
+      if (config.roots.length) {
+        const where = resolveAllowed(String(args.cwd ?? '').trim() || '.', config.roots, denied);
+        if (!where.ok) return { ok: false, refused: 'fence', error: `cwd: ${where.reason}` };
+        cwd = where.path;
+      } else if (args.cwd) {
+        return { ok: false, refused: 'fence', error: 'cwd: No folders are shared. Add one to "roots" in the lcc-mcp config file.' };
+      }
       if (!existsSync(cwd) || !statSync(cwd).isDirectory()) return { ok: false, error: `cwd is not a folder: ${cwd}` };
       const limit = Math.min(Math.max(Number(args.timeout_seconds) || timeoutSeconds, 1), 600);
       const cmd = shellCommand(program, command);

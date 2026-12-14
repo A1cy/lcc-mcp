@@ -68,15 +68,20 @@ export function expandHome(input, home = homedir()) {
   return input;
 }
 
+/** macOS volumes usually ignore letter case, so a path as typed may differ from the disk in case only. */
+export const LOOSE_CASE = process.platform === 'darwin';
+
 /**
  * True when target is root itself or sits below it. Pure string work on already resolved paths.
- * macOS volumes ignore case by default, so there the comparison does too (Windows paths already do).
+ * The comparison is exact (Windows paths ignore case by their own rules). foldCase is only for a
+ * path as typed, before the disk has been asked: on a macOS volume that tells case apart, folding
+ * would treat two different folders as one, so the final decision never uses it.
  * @param {string} root
  * @param {string} target
  * @param {path.PlatformPath} [impl]
  * @param {boolean} [foldCase]
  */
-export function isInside(root, target, impl = path, foldCase = process.platform === 'darwin') {
+export function isInside(root, target, impl = path, foldCase = false) {
   const rel = foldCase ? impl.relative(root.toLowerCase(), target.toLowerCase()) : impl.relative(root, target);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${impl.sep}`) && !impl.isAbsolute(rel));
 }

@@ -66,7 +66,8 @@ test('isInside: a child whose name starts with two dots is still inside', () => 
   assert.equal(isInside('/a/b', '/a/b/..cache/x', path.posix, false), true);
 });
 
-test('isInside: macOS spelling differences do not matter when case is folded', () => {
+test('isInside: case is exact unless the caller asks for the loose comparison', () => {
+  assert.equal(isInside('/Users/user/Code', '/Users/user/code/x.txt', path.posix), false);
   assert.equal(isInside('/Users/user/Library/Application Support/lcc-mcp', '/Users/user/Library/Application Support/LCC-MCP/state/owner.json', path.posix, true), true);
   assert.equal(isInside('/Users/user/Library/Application Support/lcc-mcp', '/Users/user/Library/Application Support/LCC-MCP/state/owner.json', path.posix, false), false);
 });

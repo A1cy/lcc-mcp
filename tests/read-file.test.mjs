@@ -127,3 +127,29 @@ test('a binary file is not dumped', () => {
   const r = call({ path: 'blob.bin' });
   assert.equal(r.binary, true);
 });
+
+test('where the disk may ignore case, a typed path may differ in case, but the real path decides', { skip: process.platform !== 'linux' }, () => {
+  // Linux tells case apart, so "shared" and "SHARED" here are two different folders: the case a
+  // macOS volume that tells case apart is in. The loose comparison must not let one stand for the other.
+  const { root, dir, paths } = setup();
+  const twin = join(dir, 'SHARED');
+  mkdirSync(twin);
+  writeFileSync(join(twin, 'secret.txt'), 'not shared\n');
+  const denied = [paths.configDir, paths.stateDir];
+  const loose = resolveAllowed(join(twin, 'secret.txt'), [root], denied, true);
+  assert.equal(loose.ok, false);
+  const nothing = resolveAllowed(join(twin, 'no-such-file.txt'), [root], denied, true);
+  assert.equal(nothing.ok, false);
+  assert.equal(!loose.ok && !nothing.ok && loose.reason === nothing.reason, true, 'no hint about what exists in the other folder');
+  assert.equal(resolveAllowed(join(root, 'hello.txt'), [root], denied, true).ok, true);
+  const inside = resolveAllowed(join(root, 'no-such-file.txt'), [root], denied, true);
+  assert.equal(!inside.ok && inside.missing, true, 'a missing file inside the root still reads as missing');
+});
+
+test("where the disk may ignore case, the bridge's own folder is refused in any spelling", () => {
+  const { paths, dir } = setup();
+  const shout = join(paths.stateDir.toUpperCase(), 'owner.json');
+  const r = resolveAllowed(shout, [dir], [paths.configDir, paths.stateDir], true);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.reason : '', /own folder/);
+});

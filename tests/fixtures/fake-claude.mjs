@@ -4,8 +4,13 @@
 // the prompt on stdin and prints the same stream-json row shapes the real one prints. It honours the
 // read-only flags the way the real one does: with --tools that lacks Write, a write is refused.
 //
-// Prompt keywords: SLEEP:<seconds>  WRITE:<file name>  FAIL
-import { writeFileSync } from 'node:fs';
+// It also runs the PreToolUse hooks of its --settings file before a read (through the system shell,
+// or with no shell when the hook gives args), with the tool call on stdin. Exit code 2 is a refusal,
+// and so is any other failure of a hook marked onFailure "block", the way the real one does it.
+//
+// Prompt keywords: SLEEP:<seconds>  WRITE:<file name>  READ:<path>  FAIL
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
 /** @param {string} flag */
@@ -45,6 +50,31 @@ if (write) {
     answer = `wrote ${write[1]}`;
   } else {
     answer = `could not write ${write[1]}: no write tool in this session`;
+  }
+}
+const read = /READ:(\S+)/.exec(prompt);
+if (read) {
+  const input = { file_path: read[1] };
+  emit({ type: 'assistant', session_id, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't2', name: 'Read', input }] } });
+  /** @type {{ hooks?: { PreToolUse?: { matcher?: string, hooks: { command: string, args?: string[], onFailure?: string }[] }[] } }} */
+  const settings = value('--settings') ? JSON.parse(readFileSync(String(value('--settings')), 'utf8')) : {};
+  let refusal = '';
+  for (const group of settings.hooks?.PreToolUse || []) {
+    if (group.matcher && !new RegExp(`^(${group.matcher})$`).test('Read')) continue;
+    for (const hook of group.hooks) {
+      const opts = { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: input, cwd: process.cwd(), session_id }), encoding: /** @type {const} */ ('utf8'), windowsHide: true };
+      const r = hook.args ? spawnSync(hook.command, hook.args, opts) : spawnSync(hook.command, { ...opts, shell: true });
+      if (r.status === 2) refusal = (r.stderr || '').trim();
+      else if (r.status !== 0 && hook.onFailure === 'block') refusal = `the hook failed (${r.status ?? r.error?.message})`;
+    }
+  }
+  if (refusal) answer = `read refused: ${refusal}`;
+  else {
+    try {
+      answer = `read ok: ${readFileSync(read[1], 'utf8').trim()}`;
+    } catch (e) {
+      answer = `read failed: ${e instanceof Error ? e.message : e}`;
+    }
   }
 }
 emit({ type: 'assistant', session_id, message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });

@@ -13,6 +13,7 @@ const CODE_TTL = 300;
 const MAX_CLIENTS = 100;
 export const LOCK_AFTER_FAILS = 5;
 export const LOCK_SECONDS = 15 * 60;
+export const LOCK_MAX_ADDRESSES = 500;
 export const SCOPE = 'lcc';
 
 /** @typedef {Record<string, string | undefined>} Params */
@@ -169,34 +170,87 @@ ${hidden}<input type="password" name="owner_key" autocomplete="off" autofocus><b
     return '';
   }
 
-  /** Seconds left on the sign in lock, or 0. */
-  function lockedFor() {
-    const lock = store.readJson('lock.json', { fails: 0, until: 0 });
-    return lock.until > now() ? lock.until - now() : 0;
+  /**
+   * The lock is kept per address, so wrong keys from one place never lock the owner out somewhere
+   * else. IPv6 addresses are grouped by their /64, which is what one network usually holds.
+   * @param {string} [address]
+   */
+  function lockBucket(address) {
+    const a = String(address || '').toLowerCase().replace(/^::ffff:/, '');
+    if (!a) return 'unknown';
+    if (!a.includes(':')) return a;
+    const [head, tail = ''] = a.split('::');
+    const groups = head.split(':').filter(Boolean);
+    if (a.includes('::')) {
+      const rest = tail.split(':').filter(Boolean);
+      while (groups.length + rest.length < 8) groups.push('0');
+      groups.push(...rest);
+    }
+    return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+  }
+
+  /** @returns {Record<string, { fails: number, until: number, seen: number }>} */
+  function readLocks() {
+    const raw = store.readJson('lock.json', /** @type {Record<string, any>} */ ({}));
+    /** @type {Record<string, { fails: number, until: number, seen: number }>} */
+    const locks = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && typeof v === 'object' && typeof v.until === 'number' && typeof v.fails === 'number') locks[k] = { fails: v.fails, until: v.until, seen: Number(v.seen) || 0 };
+    }
+    return locks;
   }
 
   /**
-   * The owner pressed Allow. A wrong key counts toward the lock, and while the lock is on even the
-   * right key is refused, so guessing gains nothing by continuing.
+   * Keep the file small: a finished lock is dropped, a count with no lock is forgotten after the
+   * lock time, and past LOCK_MAX_ADDRESSES the oldest entries go first.
+   * @param {Record<string, { fails: number, until: number, seen: number }>} locks
+   */
+  function writeLocks(locks) {
+    const t = now();
+    let entries = Object.entries(locks).filter(([, v]) => v.until > t || (v.fails > 0 && v.seen + LOCK_SECONDS > t));
+    if (entries.length > LOCK_MAX_ADDRESSES) entries = entries.sort((a, b) => b[1].seen - a[1].seen).slice(0, LOCK_MAX_ADDRESSES);
+    store.writeJson('lock.json', Object.fromEntries(entries));
+  }
+
+  /**
+   * Seconds left on the sign in lock for this address, or 0.
+   * @param {string} [address]
+   */
+  function lockedFor(address) {
+    const lock = readLocks()[lockBucket(address)];
+    return lock && lock.until > now() ? lock.until - now() : 0;
+  }
+
+  /**
+   * The owner pressed Allow. A wrong key counts toward the lock of the address it came from, and
+   * while that lock is on even the right key is refused from there, so guessing gains nothing by
+   * continuing. Other addresses are not affected.
    * @param {Params} params
+   * @param {string} [address]   where the request came from
    * @returns {{ redirect: string } | { error: string, locked?: boolean }}
    */
-  function approve(params) {
-    const wait = lockedFor();
+  function approve(params, address) {
+    const wait = lockedFor(address);
     if (wait > 0) {
-      return { error: `Too many wrong keys. Sign in is locked for ${Math.ceil(wait / 60)} more minute(s).`, locked: true };
+      return { error: `Too many wrong keys from your address. Sign in from here is locked for ${Math.ceil(wait / 60)} more minute(s).`, locked: true };
     }
+    const bucket = lockBucket(address);
+    const locks = readLocks();
     if (!store.checkOwnerKey(params.owner_key || '')) {
-      const lock = store.readJson('lock.json', { fails: 0, until: 0 });
-      const fails = lock.fails + 1;
+      const fails = (locks[bucket]?.fails || 0) + 1;
       if (fails >= LOCK_AFTER_FAILS) {
-        store.writeJson('lock.json', { fails: 0, until: now() + LOCK_SECONDS });
-        return { error: `Too many wrong keys. Sign in is locked for ${LOCK_SECONDS / 60} minutes.`, locked: true };
+        locks[bucket] = { fails: 0, until: now() + LOCK_SECONDS, seen: now() };
+        writeLocks(locks);
+        return { error: `Too many wrong keys from your address. Sign in from here is locked for ${LOCK_SECONDS / 60} minutes.`, locked: true };
       }
-      store.writeJson('lock.json', { fails, until: 0 });
-      return { error: `Wrong owner key. ${LOCK_AFTER_FAILS - fails} more before sign in locks.` };
+      locks[bucket] = { fails, until: 0, seen: now() };
+      writeLocks(locks);
+      return { error: `Wrong owner key. ${LOCK_AFTER_FAILS - fails} more before sign in from your address locks.` };
     }
-    store.writeJson('lock.json', { fails: 0, until: 0 });
+    if (locks[bucket]) {
+      delete locks[bucket];
+      writeLocks(locks);
+    }
     const codes = store.readJson('codes.json', /** @type {Record<string, { client_id: string, redirect_uri: string, challenge: string, exp: number }>} */ ({}));
     for (const [h, c] of Object.entries(codes)) if (c.exp < now()) delete codes[h];
     const code = rand(24);

@@ -79,6 +79,22 @@ test('it starts in the first shared folder, and cwd can name another', async () 
   }
 });
 
+test('cwd outside the shared folders is refused before anything runs', async () => {
+  const { s, opts } = await setup(on);
+  try {
+    const marker = join(s.dir, 'ran.txt');
+    for (const cwd of [s.dir, join(s.root, '..'), s.paths.stateDir]) {
+      const r = await callTool(opts, 'shell', { command: WIN ? `Set-Content -Path '${marker}' -Value x` : `echo x > '${marker}'`, cwd });
+      assert.equal(r.isError, true, cwd);
+      assert.equal(r.data.refused, 'fence', cwd);
+    }
+    assert.equal(existsSync(marker), false, 'the command never ran');
+    assert.equal(refusals(s.paths.callsLog).filter((l) => l.refused === 'fence').length, 3);
+  } finally {
+    await s.close();
+  }
+});
+
 test('a command that runs past its limit is ended', async () => {
   const { s, opts } = await setup(on);
   try {

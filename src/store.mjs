@@ -79,7 +79,7 @@ export function createStore(paths) {
     writeJson('owner.json', { hash: sha(key), created: new Date().toISOString() });
     writeJson('tokens.json', { access: {}, refresh: {} });
     writeJson('codes.json', {});
-    writeJson('lock.json', { fails: 0, until: 0 });
+    writeJson('lock.json', {});
     return key;
   }
 

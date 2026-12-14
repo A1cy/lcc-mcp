@@ -8,14 +8,20 @@
 //   3. a deny list (Edit, Write, NotebookEdit, Bash) in a settings file. Plan mode alone still let a
 //      session write a plan file into the user's Claude folder, so the write tools are denied too.
 // --strict-mcp-config loads no MCP servers, so the session cannot reach mail, chat or this bridge.
+// What it may read is fenced too: a PreToolUse hook in the same settings file (fence-hook.mjs)
+// refuses any Read, Grep or Glob outside the shared folders or inside lcc-mcp's own folder, and a
+// prompt that names such a file with @ is refused before the session starts (mentions.mjs).
 // The prompt goes in on stdin, never on the command line.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { resolveProgram } from '../install/which.mjs';
 import { resolveAllowed } from '../tools/read-file.mjs';
+import { FENCED_TOOLS } from './fence-hook.mjs';
+import { outsideMention } from './mentions.mjs';
 import { parseStream, summarize } from './read.mjs';
 
 export const SESSION_TOOLS = 'Read,Grep,Glob';
@@ -47,14 +53,46 @@ export function rulePath(p) {
   return `/${posix.startsWith('/') ? posix : `/${posix}`}`;
 }
 
+const HOOK_FILE = fileURLToPath(new URL('./fence-hook.mjs', import.meta.url));
+
+/**
+ * The hook entry Claude Code runs before each read of a session: this Node, the fence script and
+ * the session's fence file.
+ *   - macOS, Linux, WSL: one command line for sh, each part in double quotes with the characters sh
+ *     treats specially escaped. Every Claude Code version runs this form.
+ *   - Windows: the program and its arguments given apart, so no shell reads them. Which shell
+ *     Claude Code would otherwise pick there depends on what is installed, and PowerShell prints
+ *     a quoted command line instead of running it.
+ * onFailure "block" makes a hook that cannot start, times out or ends oddly refuse the read. Without
+ * it Claude Code lets the read through. It needs Claude Code 2.1.295 or later.
+ * @param {string} fenceFile
+ * @param {string} [node]
+ * @param {NodeJS.Platform} [platform]
+ * @returns {{ type: 'command', command: string, args?: string[], timeout: number, onFailure: 'block' }}
+ */
+export function fenceHook(fenceFile, node = process.execPath, platform = process.platform) {
+  if (platform === 'win32') {
+    const slash = (/** @type {string} */ s) => s.replace(/\\/g, '/');
+    return { type: 'command', command: slash(node), args: [slash(HOOK_FILE), slash(fenceFile)], timeout: 20, onFailure: 'block' };
+  }
+  const q = (/** @type {string} */ s) => `"${s.replace(/(["$`\\])/g, '\\$1')}"`;
+  return { type: 'command', command: [node, HOOK_FILE, fenceFile].map(q).join(' '), timeout: 20, onFailure: 'block' };
+}
+
 /**
  * The settings file handed to the session.
  * @param {import('../paths.mjs').AppPaths} paths
+ * @param {string} [fenceFile]   the session's fence file. Without one the settings carry no fence.
  */
-export function sessionSettings(paths) {
+export function sessionSettings(paths, fenceFile) {
   const own = [...new Set([paths.configDir, paths.stateDir, paths.logDir])].map((d) => `Read(${rulePath(d)}/**)`);
   const secrets = ['~/.ssh/**', '~/.aws/**', '~/.gnupg/**', '~/.netrc', '~/.npmrc', '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/id_rsa', '**/id_ed25519'].map((g) => `Read(${g})`);
-  return { permissions: { deny: [...DENIED_TOOLS, ...own, ...secrets] } };
+  const permissions = { deny: [...DENIED_TOOLS, ...own, ...secrets] };
+  if (!fenceFile) return { permissions };
+  return {
+    permissions,
+    hooks: { PreToolUse: [{ matcher: FENCED_TOOLS.join('|'), hooks: [fenceHook(fenceFile)] }] },
+  };
 }
 
 /**
@@ -192,13 +230,19 @@ export function createSessions({ config, paths }) {
     const where = resolveAllowed(String(input.folder ?? '').trim() || '.', config.roots, denied);
     if (!where.ok) return { ok: false, refused: 'fence', error: where.reason };
     if (!statSync(where.path).isDirectory()) return { ok: false, error: 'folder is a file. Give a folder.' };
+    const mention = outsideMention(prompt, where.path, config.roots, denied);
+    if (mention) {
+      return { ok: false, refused: 'fence', error: `The prompt names a file with @ that a dispatched session may not read: ${mention.mention.slice(0, 200)}. ${mention.reason} Do not look for another way to the same file. Tell the owner.` };
+    }
 
     const id = `s_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const uuid = randomUUID();
     const home = path.join(dir, id);
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const settingsFile = path.join(home, 'settings.json');
-    writeFileSync(settingsFile, JSON.stringify(sessionSettings(paths), null, 2), { mode: 0o600 });
+    const fenceFile = path.join(home, 'fence.json');
+    writeFileSync(fenceFile, JSON.stringify({ roots: config.roots, denied }, null, 2), { mode: 0o600 });
+    writeFileSync(settingsFile, JSON.stringify(sessionSettings(paths, fenceFile), null, 2), { mode: 0o600 });
 
     const cmd = resolveClaude(config.dispatch.claude, sessionArgs(uuid, settingsFile));
     if (!cmd) {

@@ -196,7 +196,7 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
         const err = auth.validateAuthorize(params);
         if (err) return send(res, 400, `<!doctype html><p>${escHtml(err)}</p>`);
         if (req.method !== 'POST') return send(res, 200, auth.consentPage(params));
-        const r = auth.approve(params);
+        const r = auth.approve(params, ip);
         if ('error' in r) {
           store.logCall({ oauth: 'authorize', ok: false, ...(r.locked ? { refused: 'locked' } : {}), ip });
           return send(res, r.locked ? 429 : 401, auth.consentPage(params, r.error));

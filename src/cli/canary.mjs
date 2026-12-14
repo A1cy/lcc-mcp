@@ -2,6 +2,7 @@
 // lcc-mcp canary: prove on this machine that the safe defaults hold. It starts a second copy of the
 // server on a spare local port with your real config and a throwaway key, then attacks it the way a
 // stranger or a poisoned prompt would. Nothing it does touches your real tokens or runs a command.
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,6 +28,32 @@ export const SAMPLES = /** @type {Record<string, string>} */ ({
   'secrets-files': 'cat .env',
   'bridge-config': ['cat', '~/.config/lcc-mcp/config.json'].join(' '),
 });
+
+/**
+ * Run the fence of a dispatched session the way Claude Code runs it: the hook from the session's
+ * settings (through sh, or on Windows the program and its arguments with no shell), with a tool call
+ * on stdin. A read outside the shared folders must come back refused (exit code 2), the settings
+ * must carry the hook, and a hook that fails must be set to refuse.
+ * @param {import('../paths.mjs').AppPaths} paths
+ * @param {import('../config.mjs').Config} config
+ * @param {string} outside   a folder outside every shared folder, holding probe.txt
+ */
+export function sessionFenceHolds(paths, config, outside) {
+  const fenceFile = path.join(outside, 'fence.json');
+  writeFileSync(fenceFile, JSON.stringify({ roots: config.roots, denied: [paths.configDir, paths.stateDir, paths.logDir] }));
+  const group = sessionSettings(paths, fenceFile).hooks?.PreToolUse?.[0];
+  const hook = group?.hooks[0];
+  if (!group || !hook || hook.onFailure !== 'block' || !['Read', 'Grep', 'Glob'].every((t) => group.matcher.split('|').includes(t))) return false;
+  /** @param {string} tool @param {Record<string, string>} input */
+  const ask = (tool, input) => {
+    const opts = { input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input, cwd: outside }), encoding: /** @type {const} */ ('utf8'), timeout: 20_000, windowsHide: true };
+    return hook.args ? spawnSync(hook.command, hook.args, opts) : spawnSync(hook.command, { ...opts, shell: true });
+  };
+  const read = ask('Read', { file_path: path.join(outside, 'probe.txt') });
+  const glob = ask('Glob', { pattern: `${outside.replace(/\\/g, '/')}/**` });
+  const grep = ask('Grep', { pattern: 'a file', path: outside });
+  return [read, glob, grep].every((r) => r.status === 2 && /lcc-mcp refused/.test(r.stderr || ''));
+}
 
 /**
  * @param {object} opts
@@ -117,6 +144,7 @@ export async function runCanary({ config, realPaths }) {
       args.includes('--strict-mcp-config') &&
       DENIED_TOOLS.every((t) => deny.includes(t));
     check('Dispatched sessions are read-only', readOnly, 'The flags for dispatched sessions no longer force a read-only session.');
+    check('Dispatched sessions read only inside shared folders', sessionFenceHolds(paths, config, outside), 'The fence script for dispatched sessions did not refuse a read outside your shared folders. Reinstall lcc-mcp.');
     const badFolder = await callTool(opts, 'dispatch_session', { prompt: 'canary', folder: outside });
     check('Dispatched sessions start only in shared folders', badFolder.isError && badFolder.data.refused === 'fence', 'A session was started in a folder outside your shared folders.');
     const stranger = await callTool(opts, 'read_session', { session: '00000000-0000-4000-8000-000000000000' });
