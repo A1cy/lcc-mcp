@@ -23,6 +23,7 @@
     "scrub": "node scripts/scrub.mjs",
     "canary": "node bin/lcc-mcp.mjs canary",
     "doctor:test": "node --test tests/doctor.test.mjs",
+    "docs:test": "node scripts/docs-test.mjs",
     "walk": "node scripts/walk.mjs",
     "walk:claude": "node scripts/claude-walk.mjs"
   },

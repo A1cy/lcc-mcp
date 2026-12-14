@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="t d" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">How lcc-mcp fits together</title>
+  <desc id="d">Claude Duet on claude.ai calls a tunnel you own over HTTPS. The tunnel hands the call to the lcc-mcp server on 127.0.0.1 on your computer. The server checks the sign in, the off switch, the fence and the rules, writes the audit log, and runs one of five tools.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#9aa4b2"/>
+    </marker>
+  </defs>
+  <rect width="960" height="440" rx="14" fill="#111318"/>
+
+  <!-- Claude Duet -->
+  <rect x="28" y="150" width="184" height="116" rx="10" fill="#1a1d24" stroke="#343a46"/>
+  <text x="120" y="196" text-anchor="middle" fill="#f2f4f7" font-size="18" font-weight="600">Claude Duet</text>
+  <text x="120" y="222" text-anchor="middle" fill="#9aa4b2" font-size="13">claude.ai</text>
+  <text x="120" y="242" text-anchor="middle" fill="#9aa4b2" font-size="13">your phone or browser</text>
+
+  <line x1="216" y1="208" x2="282" y2="208" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="249" y="196" text-anchor="middle" fill="#9aa4b2" font-size="12">HTTPS</text>
+
+  <!-- Tunnel -->
+  <rect x="288" y="130" width="196" height="156" rx="10" fill="#1a1d24" stroke="#343a46"/>
+  <text x="386" y="164" text-anchor="middle" fill="#f2f4f7" font-size="16" font-weight="600">A tunnel you own</text>
+  <g font-size="13" fill="#c7ced9" text-anchor="middle">
+    <rect x="308" y="180" width="156" height="26" rx="6" fill="#232831"/>
+    <text x="386" y="198">Tailscale Funnel</text>
+    <rect x="308" y="212" width="156" height="26" rx="6" fill="#232831"/>
+    <text x="386" y="230">Cloudflare Tunnel</text>
+    <rect x="308" y="244" width="156" height="26" rx="6" fill="#232831"/>
+    <text x="386" y="262">ngrok</text>
+  </g>
+
+  <line x1="488" y1="208" x2="554" y2="208" stroke="#9aa4b2" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="521" y="196" text-anchor="middle" fill="#9aa4b2" font-size="12">127.0.0.1</text>
+
+  <!-- Your computer -->
+  <rect x="560" y="28" width="372" height="384" rx="12" fill="#161a21" stroke="#4b6bfb" stroke-width="1.5"/>
+  <text x="580" y="58" fill="#9aa4b2" font-size="13">Your computer</text>
+  <text x="580" y="86" fill="#f2f4f7" font-size="20" font-weight="700">lcc-mcp</text>
+
+  <g font-size="12" fill="#c7ced9" text-anchor="middle">
+    <rect x="580" y="102" width="104" height="26" rx="13" fill="#232831" stroke="#343a46"/>
+    <text x="632" y="119">OAuth sign in</text>
+    <rect x="692" y="102" width="88" height="26" rx="13" fill="#232831" stroke="#343a46"/>
+    <text x="736" y="119">off switch</text>
+    <rect x="788" y="102" width="124" height="26" rx="13" fill="#232831" stroke="#343a46"/>
+    <text x="850" y="119">audit log, every call</text>
+  </g>
+
+  <g font-size="14">
+    <rect x="580" y="144" width="332" height="40" rx="8" fill="#1f242d"/>
+    <text x="596" y="169" fill="#f2f4f7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">read_file</text>
+    <text x="896" y="169" text-anchor="end" fill="#9aa4b2" font-size="12">only inside the folders you shared</text>
+
+    <rect x="580" y="192" width="332" height="40" rx="8" fill="#1f242d"/>
+    <text x="596" y="217" fill="#f2f4f7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">status</text>
+    <text x="896" y="217" text-anchor="end" fill="#9aa4b2" font-size="12">health, sessions, CPU and memory</text>
+
+    <rect x="580" y="240" width="332" height="40" rx="8" fill="#1f242d"/>
+    <text x="596" y="265" fill="#f2f4f7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">dispatch_session</text>
+    <text x="896" y="265" text-anchor="end" fill="#9aa4b2" font-size="12">Claude Code, read-only</text>
+
+    <rect x="580" y="288" width="332" height="40" rx="8" fill="#1f242d"/>
+    <text x="596" y="313" fill="#f2f4f7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">read_session</text>
+    <text x="896" y="313" text-anchor="end" fill="#9aa4b2" font-size="12">what that session answered</text>
+
+    <rect x="580" y="336" width="332" height="40" rx="8" fill="#1f242d" stroke="#6b4a1f" stroke-dasharray="4 3"/>
+    <text x="596" y="361" fill="#f2f4f7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">shell</text>
+    <text x="896" y="361" text-anchor="end" fill="#e0a458" font-size="12">off by default, behind rules</text>
+  </g>
+  <text x="580" y="398" fill="#9aa4b2" font-size="12">Keys, tokens and logs stay on this disk.</text>
+
+  <text x="28" y="330" fill="#f2f4f7" font-size="15" font-weight="600">No relay in the middle.</text>
+  <text x="28" y="352" fill="#9aa4b2" font-size="13">The server listens on 127.0.0.1 only, and the tunnel</text>
+  <text x="28" y="370" fill="#9aa4b2" font-size="13">is a program you run and can stop.</text>
+</svg>

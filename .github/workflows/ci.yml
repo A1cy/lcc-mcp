@@ -47,6 +47,8 @@ jobs:
       # canary, a killed server coming back, rotate, doctor, uninstall. Fails past 180 seconds.
       - name: Walk
         run: node scripts/walk.mjs --expect-service ${{ matrix.service }}
+      - name: Every command in the README
+        run: npm run docs:test
       - name: Scrub
         run: npm run scrub
 
@@ -82,4 +84,4 @@ jobs:
           useradd -m -s /bin/bash user
           cp -r . /home/user/lcc-mcp
           chown -R user:user /home/user/lcc-mcp
-          runuser -l user -c 'set -e; cd ~/lcc-mcp; npm ci; npm run typecheck; npm test; node scripts/walk.mjs; npm run scrub'
+          runuser -l user -c 'set -e; cd ~/lcc-mcp; npm ci; npm run typecheck; npm test; node scripts/walk.mjs; npm run docs:test; npm run scrub'
