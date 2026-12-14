@@ -7,7 +7,7 @@ import { STARTER_RULES } from './rules.mjs';
 
 export const DEFAULT_PORT = 47800;
 
-const ruleSchema = z.object({
+export const ruleSchema = z.object({
   name: z.string().min(1),
   match: z.string().min(1),
   action: z.literal('refuse').default('refuse'),

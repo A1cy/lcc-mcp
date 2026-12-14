@@ -1,8 +1,10 @@
 // @ts-check
+import { loadAddons } from '../addons.mjs';
 import { loadConfig } from '../config.mjs';
 import { appPaths } from '../paths.mjs';
 import { createApp, listen } from '../server.mjs';
 import { createStore } from '../store.mjs';
+import { BUILT_IN } from '../tools/index.mjs';
 import { VERSION } from '../version.mjs';
 
 /**
@@ -15,7 +17,9 @@ export async function run(_args) {
   const config = loadConfig(paths);
   const store = createStore(paths);
   const port = Number(process.env.LCC_MCP_PORT || config.port);
-  const { server } = createApp({ store, config, version: VERSION });
+  const addons = await loadAddons(config.addons, BUILT_IN);
+  const { server, sessions } = createApp({ store, config, version: VERSION, addons });
+  sessions.recover();
   try {
     await listen(server, port);
   } catch (e) {
@@ -27,9 +31,14 @@ export async function run(_args) {
     throw e;
   }
   console.log(`lcc-mcp ${VERSION} listening on http://127.0.0.1:${port}, published as ${config.publicBase}`);
+  for (const a of addons.loaded) console.log(`Add-on ${a.folder}: tools [${a.tools.join(', ')}], rules [${a.rules.join(', ')}]`);
   if (!store.hasOwnerKey()) console.log('No owner key exists yet. Run "lcc-mcp rotate" to make one.');
   return await new Promise((resolve) => {
-    const stop = () => server.close(() => resolve(0));
+    const stop = () => {
+      sessions.stopAll();
+      server.close(() => resolve(0));
+      server.closeAllConnections();
+    };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
   });

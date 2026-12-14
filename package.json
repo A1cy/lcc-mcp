@@ -20,7 +20,8 @@
     "start": "node bin/lcc-mcp.mjs serve",
     "test": "node --test",
     "typecheck": "tsc --noEmit -p jsconfig.json",
-    "scrub": "node scripts/scrub.mjs"
+    "scrub": "node scripts/scrub.mjs",
+    "canary": "node bin/lcc-mcp.mjs canary"
   },
   "keywords": [
     "mcp",

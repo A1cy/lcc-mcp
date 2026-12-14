@@ -18,7 +18,8 @@
 export const STARTER_RULES = [
   {
     name: 'push-to-main',
-    match: 'git\\s+push\\b.*\\b(main|master)\\b',
+    // Names main, master or HEAD, or names no branch at all (a bare push sends the current branch).
+    match: 'git\\s+push\\b.*\\b(main|master|HEAD)\\b|git\\s+push\\b(\\s+-[\\w-]+)*(\\s+[\\w./:@-]+)?\\s*($|[;&|])',
     action: 'refuse',
   },
   {
@@ -41,7 +42,7 @@ export const STARTER_RULES = [
   },
   {
     name: 'bridge-config',
-    match: '(\\.config|\\.local[/\\\\]state|Application Support|AppData[/\\\\]Roaming)[/\\\\]lcc-mcp\\b|\\blcc-mcp\\s+(on|rotate|uninstall)\\b',
+    match: '(\\.config|\\.local[/\\\\]state|Application Support|AppData[/\\\\]Roaming|%APPDATA%|\\$env:APPDATA|\\$XDG_(CONFIG|STATE)_HOME)[/\\\\]lcc-mcp\\b|\\blcc-mcp\\s+(on|rotate|uninstall)\\b',
     action: 'refuse',
   },
 ];

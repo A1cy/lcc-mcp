@@ -24,7 +24,7 @@ test('no token: 401 with a resource_metadata pointer', async () => {
   }
 });
 
-test('full sign in, then tools/list shows read_file and status, and both answer', async () => {
+test('full sign in, then tools/list shows the five tools, and read_file and status answer', async () => {
   const s = await startServer();
   try {
     writeFileSync(join(s.root, 'note.txt'), 'from the shared folder\n');
@@ -32,7 +32,7 @@ test('full sign in, then tools/list shows read_file and status, and both answer'
     const opts = { base: s.base, token: accessToken };
     const { serverInfo, tools } = await listTools(opts);
     assert.equal(serverInfo.name, 'lcc-mcp');
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['read_file', 'status']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['dispatch_session', 'read_file', 'read_session', 'shell', 'status']);
     const file = await callTool(opts, 'read_file', { path: 'note.txt' });
     assert.equal(file.isError, false);
     assert.equal(file.data.content, 'from the shared folder\n');
@@ -149,6 +149,19 @@ test('GET /mcp is refused, unknown paths are 404, an oversized body is not accep
     assert.equal((await fetch(`${s.base}/nope`)).status, 404);
     const big = await fetch(`${s.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(2_100_000) }).catch(() => null);
     assert.ok(big === null || big.status >= 400);
+  } finally {
+    await s.close();
+  }
+});
+
+test('the audit log takes the address the tunnel wrote, never the one the caller claims', async () => {
+  const s = await startServer();
+  try {
+    await fetch(`${s.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.7, 203.0.113.9' }, body: '{}' });
+    await fetch(`${s.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '<script>"\\n' }, body: '{}' });
+    const lines = logLines(s.paths.callsLog).filter((l) => l.refused === 'no_bearer');
+    assert.equal(lines[0].ip, '203.0.113.9');
+    assert.equal(/[<>"\\]/.test(lines[1].ip), false);
   } finally {
     await s.close();
   }

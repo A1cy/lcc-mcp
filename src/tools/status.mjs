@@ -5,7 +5,7 @@ import os from 'node:os';
 /**
  * @param {import('../config.mjs').Config} config
  * @param {import('../store.mjs').Store} store
- * @param {{ version: string, startedAt: number, sessions?: () => { running: number, total: number } }} info
+ * @param {{ version: string, startedAt: number, sessions?: () => { running: number, total: number }, addons?: string[] }} info
  * @returns {import('./index.mjs').Tool}
  */
 export function statusTool(config, store, info) {
@@ -29,6 +29,7 @@ export function statusTool(config, store, info) {
         shared_folders: config.roots,
         shell: config.shell.enabled ? { enabled: true, program: config.shell.program } : { enabled: false },
         rules: config.rules.map((r) => r.name),
+        addon_tools: info.addons || [],
         sessions: { running: sessions.running, dispatched: sessions.total, max: config.dispatch.maxSessions },
         system: {
           platform: os.platform(),

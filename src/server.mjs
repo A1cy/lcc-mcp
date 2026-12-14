@@ -6,6 +6,7 @@ import http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createAuth } from './auth.mjs';
+import { createSessions } from './sessions/dispatch.mjs';
 import { buildTools } from './tools/index.mjs';
 
 const MAX_BODY = 2_000_000;
@@ -71,6 +72,20 @@ function parseForm(raw, type) {
   return Object.fromEntries(new URLSearchParams(raw));
 }
 
+/**
+ * The caller's address for the audit log. The server only listens on loopback, so its peer is the
+ * tunnel, and the last X-Forwarded-For entry is the one the tunnel wrote. Earlier entries come from
+ * the caller and can say anything, so they are never used.
+ * @param {http.IncomingMessage} req
+ */
+export function clientAddress(req) {
+  const peer = req.socket.remoteAddress || '';
+  const loopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const ip = loopback && forwarded.length ? forwarded[forwarded.length - 1] : peer;
+  return ip.replace(/[^0-9a-fA-F:.]/g, '').slice(0, 45);
+}
+
 /** @param {unknown} s */
 function escHtml(s) {
   return String(s).replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
@@ -81,18 +96,22 @@ function escHtml(s) {
  * @param {import('./store.mjs').Store} deps.store
  * @param {import('./config.mjs').Config} deps.config
  * @param {string} deps.version
- * @param {import('./tools/index.mjs').Tool[]} [deps.tools]   replaces the built in list, for tests
+ * @param {import('./addons.mjs').Loaded} [deps.addons]     what loadAddons returned
+ * @param {string[]} [deps.alsoDeny]                       more folders read_file must never open
  * @param {() => number} [deps.now]
  */
-export function createApp({ store, config, version, tools, now }) {
+export function createApp({ store, config: given, version, addons, alsoDeny, now }) {
+  const config = addons?.rules.length ? { ...given, rules: [...given.rules, ...addons.rules] } : given;
   const auth = createAuth({ store, publicBase: config.publicBase, now });
   const startedAt = Date.now();
-  const toolList = tools || buildTools({ config, store, version, startedAt });
+  const sessions = createSessions({ config, paths: store.paths });
+  const toolList = buildTools({ config, store, sessions, version, startedAt, extra: addons?.tools, alsoDeny });
   const basePath = new URL(config.publicBase).pathname.replace(/\/+$/, '');
-  const shell = config.shell.enabled ? ` shell runs commands in ${config.shell.program}.` : ' The shell tool is switched off on this computer.';
+  const shell = config.shell.enabled ? `shell runs commands in ${config.shell.program}.` : 'The shell tool is switched off on this computer.';
   const instructions =
     `lcc-mcp: tools that run on the owner's own computer. read_file reads inside the folders the owner shared (${config.roots.join(', ') || 'none yet'}). ` +
-    `status shows health and system numbers.${shell} Refusals name the reason: a path outside the shared folders, a rule in the config file, or the off switch. ` +
+    `status shows health and system numbers. dispatch_session starts a read-only Claude Code session there to investigate and report, and read_session reads its answer. ${shell} ` +
+    'Refusals name the reason: a path outside the shared folders, a rule in the config file, a limit, or the off switch. ' +
     'Do not try to work around a refusal. Tell the owner what was refused and why.';
 
   /** @param {import('./tools/index.mjs').ToolContext} ctx */
@@ -156,7 +175,7 @@ export function createApp({ store, config, version, tools, now }) {
     const url = new URL(req.url || '/', 'http://local');
     let path = url.pathname;
     if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
-    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    const ip = clientAddress(req);
     try {
       if (path === '/health') return send(res, 200, { ok: true, name: 'lcc-mcp', version, off: store.isOff() });
       if (store.isOff()) {
@@ -206,7 +225,7 @@ export function createApp({ store, config, version, tools, now }) {
     }
   });
 
-  return { server, auth, tools: toolList };
+  return { server, auth, tools: toolList, sessions, config };
 }
 
 /**
@@ -224,4 +243,15 @@ export function listen(server, port) {
       resolve(typeof addr === 'object' && addr ? addr.port : port);
     });
   });
+}
+
+/**
+ * A port nothing is listening on right now.
+ * @returns {Promise<number>}
+ */
+export async function freePort() {
+  const probe = http.createServer();
+  const port = await listen(probe, 0);
+  await new Promise((r) => probe.close(r));
+  return port;
 }

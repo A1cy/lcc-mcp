@@ -1,0 +1,373 @@
+// @ts-check
+// dispatch_session: start a read-only headless Claude Code session, capture what it prints, and end
+// it when its wall clock limit passes.
+//
+// Read-only is enforced three ways at once, because each alone has a gap:
+//   1. --tools Read,Grep,Glob: the session is given no tool that can write or run a command.
+//   2. --permission-mode plan.
+//   3. a deny list (Edit, Write, NotebookEdit, Bash) in a settings file. Plan mode alone still let a
+//      session write a plan file into the user's Claude folder, so the write tools are denied too.
+// --strict-mcp-config loads no MCP servers, so the session cannot reach mail, chat or this bridge.
+// The prompt goes in on stdin, never on the command line.
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { which } from '../install/which.mjs';
+import { resolveAllowed } from '../tools/read-file.mjs';
+import { parseStream, summarize } from './read.mjs';
+
+export const SESSION_TOOLS = 'Read,Grep,Glob';
+export const DENIED_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Bash', 'ExitPlanMode'];
+const ID_RE = /^s_[a-z0-9]{12}$/;
+const KEEP_FINISHED = 50;
+
+/**
+ * @typedef {object} Meta
+ * @property {string} id                 the bridge's own id, the only one read_session accepts
+ * @property {string} claude_session_id
+ * @property {string} folder
+ * @property {string} prompt             the first 300 characters, for the owner reading the folder
+ * @property {string} started
+ * @property {string} [ended]
+ * @property {number} wall_seconds
+ * @property {number} [pid]
+ * @property {'running' | 'done' | 'failed' | 'timed_out' | 'stopped' | 'lost'} status
+ * @property {number | null} [exit_code]
+ * @property {string} [note]
+ */
+
+/**
+ * A path the way Claude Code permission rules spell an absolute one: //home/me/x, //c/Users/me/x.
+ * @param {string} p
+ */
+export function rulePath(p) {
+  const posix = p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
+  return `/${posix.startsWith('/') ? posix : `/${posix}`}`;
+}
+
+/**
+ * The settings file handed to the session.
+ * @param {import('../paths.mjs').AppPaths} paths
+ */
+export function sessionSettings(paths) {
+  const own = [...new Set([paths.configDir, paths.stateDir, paths.logDir])].map((d) => `Read(${rulePath(d)}/**)`);
+  const secrets = ['~/.ssh/**', '~/.aws/**', '~/.gnupg/**', '~/.netrc', '~/.npmrc', '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/id_rsa', '**/id_ed25519'].map((g) => `Read(${g})`);
+  return { permissions: { deny: [...DENIED_TOOLS, ...own, ...secrets] } };
+}
+
+/**
+ * The arguments for the headless session. No user text is in here.
+ * @param {string} uuid
+ * @param {string} settingsFile
+ */
+export function sessionArgs(uuid, settingsFile) {
+  return [
+    '-p',
+    '--session-id', uuid,
+    '--permission-mode', 'plan',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--strict-mcp-config',
+    '--tools', SESSION_TOOLS,
+    '--settings', settingsFile,
+  ];
+}
+
+/**
+ * Turn the configured Claude Code command into something spawn can start on this system.
+ * @param {string} command
+ * @param {string[]} args
+ * @param {NodeJS.Platform} [platform]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {{ file: string, args: string[], shell: boolean } | null} null when the command is not found
+ */
+export function resolveClaude(command, args, platform = process.platform, env = process.env) {
+  const expanded = command.startsWith('~') ? path.join(homedir(), command.slice(1)) : command;
+  if (/\.(mjs|cjs|js)$/i.test(expanded)) {
+    return existsSync(expanded) ? { file: process.execPath, args: [expanded, ...args], shell: false } : null;
+  }
+  const full = which(expanded, env, platform);
+  if (!full) return null;
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(full)) {
+    // A .cmd shim only starts through the command interpreter. Every argument here is a fixed flag,
+    // an id or a path this program made, so quoting the ones with spaces is enough.
+    const q = (/** @type {string} */ s) => (/[\s&()^]/.test(s) ? `"${s}"` : s);
+    return { file: q(full), args: args.map(q), shell: true };
+  }
+  return { file: full, args, shell: false };
+}
+
+/** @param {number} pid */
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * End a process and everything it started.
+ * @param {number} pid
+ */
+function killTree(pid) {
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], () => {});
+    return;
+  }
+  for (const target of [-pid, pid]) {
+    try {
+      process.kill(target, 'SIGTERM');
+    } catch {
+      // Already gone, or not a group leader.
+    }
+  }
+  setTimeout(() => {
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, 'SIGKILL');
+      } catch {
+        // Gone.
+      }
+    }
+  }, 2000).unref();
+}
+
+/**
+ * The command line of a running process, to be sure a recorded pid still belongs to our session.
+ * @param {number} pid
+ */
+function commandLine(pid) {
+  try {
+    if (process.platform === 'linux') return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
+    if (process.platform === 'win32') return '';
+    return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 });
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * @param {object} deps
+ * @param {import('../config.mjs').Config} deps.config
+ * @param {import('../paths.mjs').AppPaths} deps.paths
+ */
+export function createSessions({ config, paths }) {
+  const dir = paths.sessionsDir;
+  /** @type {Map<string, { pid: number, timer: NodeJS.Timeout, timedOut: boolean, stopped: boolean }>} */
+  const live = new Map();
+  const denied = [...new Set([paths.configDir, paths.stateDir, paths.logDir])];
+
+  /** @param {string} id */
+  const metaFile = (id) => path.join(dir, id, 'meta.json');
+
+  /** @param {string} id @returns {Meta | null} */
+  function readMeta(id) {
+    try {
+      return JSON.parse(readFileSync(metaFile(id), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  /** @param {Meta} meta */
+  function writeMeta(meta) {
+    const file = metaFile(meta.id);
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, file);
+  }
+
+  /** @returns {Meta[]} newest first */
+  function list() {
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((n) => ID_RE.test(n))
+      .map(readMeta)
+      .filter((m) => m !== null)
+      .sort((a, b) => b.started.localeCompare(a.started));
+  }
+
+  function counts() {
+    return { running: live.size, total: list().length };
+  }
+
+  /** Drop the oldest finished sessions so the folder stays small. */
+  function prune() {
+    const finished = list().filter((m) => m.status !== 'running');
+    for (const m of finished.slice(KEEP_FINISHED)) rmSync(path.join(dir, m.id), { recursive: true, force: true });
+  }
+
+  /**
+   * @param {{ prompt?: unknown, folder?: unknown }} input
+   * @returns {Record<string, unknown>}
+   */
+  function dispatch(input) {
+    const prompt = String(input.prompt ?? '').trim();
+    if (!prompt) return { ok: false, error: 'prompt is empty.' };
+    if (live.size >= config.dispatch.maxSessions) {
+      return { ok: false, refused: 'session_cap', error: `${live.size} sessions are already running, which is the limit (dispatch.maxSessions). Read one with read_session, or wait.` };
+    }
+    const where = resolveAllowed(String(input.folder ?? '').trim() || '.', config.roots, denied);
+    if (!where.ok) return { ok: false, refused: 'fence', error: where.reason };
+    if (!statSync(where.path).isDirectory()) return { ok: false, error: 'folder is a file. Give a folder.' };
+
+    const id = `s_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const uuid = randomUUID();
+    const home = path.join(dir, id);
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const settingsFile = path.join(home, 'settings.json');
+    writeFileSync(settingsFile, JSON.stringify(sessionSettings(paths), null, 2), { mode: 0o600 });
+
+    const cmd = resolveClaude(config.dispatch.claude, sessionArgs(uuid, settingsFile));
+    if (!cmd) {
+      rmSync(home, { recursive: true, force: true });
+      return { ok: false, error: `Claude Code was not found (command: ${config.dispatch.claude}). Install it, or set dispatch.claude in the lcc-mcp config file. "lcc-mcp doctor" checks this.` };
+    }
+
+    const wallSeconds = Math.round(config.dispatch.wallMinutes * 60);
+    const out = openSync(path.join(home, 'stream.jsonl'), 'a', 0o600);
+    const err = openSync(path.join(home, 'stderr.txt'), 'a', 0o600);
+    let child;
+    try {
+      child = spawn(cmd.file, cmd.args, {
+        cwd: where.path,
+        env: { ...process.env, LCC_MCP_SESSION: id },
+        stdio: ['pipe', out, err],
+        shell: cmd.shell,
+        detached: process.platform !== 'win32', // its own process group, so the whole tree can be ended
+        windowsHide: true,
+      });
+    } finally {
+      closeSync(out);
+      closeSync(err);
+    }
+    /** @type {Meta} */
+    const meta = {
+      id,
+      claude_session_id: uuid,
+      folder: where.path,
+      prompt: prompt.slice(0, 300),
+      started: new Date().toISOString(),
+      wall_seconds: wallSeconds,
+      pid: child.pid,
+      status: 'running',
+    };
+    writeMeta(meta);
+
+    const entry = {
+      pid: child.pid ?? 0,
+      timedOut: false,
+      stopped: false,
+      timer: setTimeout(() => {
+        entry.timedOut = true;
+        if (child.pid) killTree(child.pid);
+      }, wallSeconds * 1000),
+    };
+    live.set(id, entry);
+
+    /** @param {Meta['status']} status @param {number | null} code @param {string} [note] */
+    const finish = (status, code, note) => {
+      if (!live.has(id)) return;
+      clearTimeout(entry.timer);
+      live.delete(id);
+      try {
+        writeMeta({ ...meta, status, exit_code: code, ended: new Date().toISOString(), ...(note ? { note } : {}) });
+        prune();
+      } catch {
+        // The session folder was removed while the session ran. Nothing left to record.
+      }
+    };
+    child.on('error', (e) => finish('failed', null, `could not start Claude Code: ${e.message}`));
+    child.on('close', (code) => {
+      if (entry.timedOut) finish('timed_out', code, `ended by the bridge after its ${wallSeconds} second limit`);
+      else if (entry.stopped) finish('stopped', code, 'ended because the bridge stopped');
+      else finish(code === 0 ? 'done' : 'failed', code);
+    });
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(prompt);
+
+    return {
+      ok: true,
+      session: id,
+      status: 'running',
+      folder: where.path,
+      read_only: true,
+      wall_minutes: config.dispatch.wallMinutes,
+      next: `Call read_session with session "${id}" to get its answer.`,
+    };
+  }
+
+  /**
+   * @param {{ session?: unknown, last?: unknown, wait_seconds?: unknown }} input
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async function read(input) {
+    const id = String(input.session ?? '').trim();
+    let meta = ID_RE.test(id) ? readMeta(id) : null;
+    if (!meta) {
+      return { ok: false, refused: 'not_ours', error: 'read_session only reads sessions this bridge started with dispatch_session. No such session id.' };
+    }
+    const wait = Math.min(Math.max(Number(input.wait_seconds) || 0, 0), 30);
+    const until = Date.now() + wait * 1000;
+    while (meta.status === 'running' && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 250));
+      meta = readMeta(id) || meta;
+    }
+    let text = '';
+    try {
+      text = readFileSync(path.join(dir, id, 'stream.jsonl'), 'utf8');
+    } catch {
+      // Nothing captured yet.
+    }
+    const parsed = parseStream(text);
+    /** @type {Record<string, unknown>} */
+    const view = {
+      ok: true,
+      session: id,
+      status: meta.status,
+      folder: meta.folder,
+      started: meta.started,
+      ...(meta.ended ? { ended: meta.ended } : {}),
+      ...(meta.note ? { note: meta.note } : {}),
+      ...summarize(parsed, Number(input.last) || 1),
+    };
+    if (meta.status === 'failed' && !parsed.said.length) {
+      try {
+        view.stderr = readFileSync(path.join(dir, id, 'stderr.txt'), 'utf8').slice(-2000);
+      } catch {
+        // No error output either.
+      }
+    }
+    return view;
+  }
+
+  /** End every running session. Called when the server stops. */
+  function stopAll() {
+    for (const entry of live.values()) {
+      entry.stopped = true;
+      clearTimeout(entry.timer);
+      if (entry.pid) killTree(entry.pid);
+    }
+  }
+
+  /**
+   * After a restart nothing is watching the earlier sessions' clocks, so they are ended. A recorded
+   * pid is only ended when its command line still carries the session id.
+   */
+  function recover() {
+    for (const meta of list()) {
+      if (meta.status !== 'running' || live.has(meta.id)) continue;
+      const ours = Boolean(meta.pid && alive(meta.pid) && commandLine(meta.pid).includes(meta.claude_session_id));
+      if (ours && meta.pid) killTree(meta.pid);
+      writeMeta({ ...meta, status: ours ? 'stopped' : 'lost', ended: new Date().toISOString(), note: 'the bridge restarted while this session was running' });
+    }
+  }
+
+  return { dispatch, read, list, counts, stopAll, recover };
+}
+
+/** @typedef {ReturnType<typeof createSessions>} Sessions */

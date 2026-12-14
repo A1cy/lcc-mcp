@@ -10,10 +10,14 @@ const DEFAULT_BYTES = 200_000;
 const MAX_BYTES = 1_000_000;
 const MAX_ENTRIES = 500;
 
-/** @param {string} p */
+/**
+ * The path as the disk stores it: links followed, and on macOS and Windows the real letter case and
+ * long names. The fence compares these, so a different spelling of the same file cannot slip past.
+ * @param {string} p
+ */
 function real(p) {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return path.resolve(p);
   }
@@ -43,7 +47,7 @@ export function resolveAllowed(input, roots, denied) {
   if (![...rootPaths, ...lexicalRoots].some((r) => isInside(r, lexical))) return { ok: false, reason: outside };
   if (!existsSync(lexical)) return { ok: false, reason: 'No such file or folder.' };
 
-  const target = realpathSync(lexical);
+  const target = realpathSync.native(lexical);
   if (deniedPaths.some((d) => isInside(d, target))) {
     return { ok: false, reason: "That path leads into lcc-mcp's own folder, which is never readable through the bridge." };
   }
@@ -69,10 +73,11 @@ function readHead(file, maxBytes) {
 /**
  * @param {import('../config.mjs').Config} config
  * @param {import('../paths.mjs').AppPaths} paths
+ * @param {string[]} [alsoDeny]
  * @returns {import('./index.mjs').Tool}
  */
-export function readFileTool(config, paths) {
-  const denied = [...new Set([paths.configDir, paths.stateDir, paths.logDir])];
+export function readFileTool(config, paths, alsoDeny = []) {
+  const denied = [...new Set([paths.configDir, paths.stateDir, paths.logDir, ...alsoDeny])];
   return {
     name: 'read_file',
     title: 'Read a file or list a folder',

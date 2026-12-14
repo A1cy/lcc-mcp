@@ -11,6 +11,7 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
  * @type {Record<string, { summary: string, load: () => Promise<{ run: (args: string[]) => Promise<number> | number }> }>}
  */
 const COMMANDS = {
+  canary: { summary: 'Prove the safe defaults hold on this computer', load: () => import('../src/cli/canary.mjs') },
   serve: { summary: 'Run the server in the foreground', load: () => import('../src/cli/serve.mjs') },
 };
 

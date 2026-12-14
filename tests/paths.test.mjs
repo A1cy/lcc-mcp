@@ -61,3 +61,12 @@ test('isInside: Windows paths, case and drive letters', () => {
   assert.equal(isInside('C:\\Code', 'D:\\Code\\x', w), false);
   assert.equal(isInside('C:\\Code', 'C:\\Code\\..\\Windows', w), false);
 });
+
+test('isInside: a child whose name starts with two dots is still inside', () => {
+  assert.equal(isInside('/a/b', '/a/b/..cache/x', path.posix, false), true);
+});
+
+test('isInside: macOS spelling differences do not matter when case is folded', () => {
+  assert.equal(isInside('/Users/user/Library/Application Support/lcc-mcp', '/Users/user/Library/Application Support/LCC-MCP/state/owner.json', path.posix, true), true);
+  assert.equal(isInside('/Users/user/Library/Application Support/lcc-mcp', '/Users/user/Library/Application Support/LCC-MCP/state/owner.json', path.posix, false), false);
+});

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseConfig } from '../src/config.mjs';
 import { appPaths } from '../src/paths.mjs';
-import { createApp, listen } from '../src/server.mjs';
+import { createApp, freePort, listen } from '../src/server.mjs';
 import { createStore } from '../src/store.mjs';
 
 /** A fresh folder that holds an app folder and one shared root. */
@@ -24,18 +24,15 @@ export function sandbox() {
  * @param {Record<string, unknown>} [opts.config]
  * @param {ReturnType<typeof sandbox>} [opts.box]
  * @param {() => number} [opts.now]
- * @param {import('../src/tools/index.mjs').Tool[]} [opts.tools]
+ * @param {import('../src/addons.mjs').Loaded} [opts.addons]
  */
 export async function startServer(opts = {}) {
   const box = opts.box || sandbox();
   const ownerKey = box.store.newOwnerKey();
-  // The port is not known until the server listens, so listen on a bare server first to reserve one.
-  const probe = (await import('node:http')).createServer();
-  const port = await listen(probe, 0);
-  await new Promise((r) => probe.close(r));
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const config = parseConfig({ publicBase: base, port, roots: [box.root], ...opts.config });
-  const app = createApp({ store: box.store, config, version: '0.0.0-test', now: opts.now, tools: opts.tools });
+  const app = createApp({ store: box.store, config, version: '0.0.0-test', now: opts.now, addons: opts.addons });
   await listen(app.server, port);
   return {
     ...box,
@@ -44,6 +41,9 @@ export async function startServer(opts = {}) {
     port,
     config,
     ownerKey,
-    close: () => new Promise((r) => app.server.close(() => r(undefined))),
+    close: () => {
+      app.sessions.stopAll();
+      return new Promise((r) => app.server.close(() => r(undefined)));
+    },
   };
 }

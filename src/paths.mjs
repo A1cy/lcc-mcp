@@ -70,11 +70,13 @@ export function expandHome(input, home = homedir()) {
 
 /**
  * True when target is root itself or sits below it. Pure string work on already resolved paths.
+ * macOS volumes ignore case by default, so there the comparison does too (Windows paths already do).
  * @param {string} root
  * @param {string} target
  * @param {path.PlatformPath} [impl]
+ * @param {boolean} [foldCase]
  */
-export function isInside(root, target, impl = path) {
-  const rel = impl.relative(root, target);
-  return rel === '' || (!rel.startsWith('..') && !impl.isAbsolute(rel));
+export function isInside(root, target, impl = path, foldCase = process.platform === 'darwin') {
+  const rel = foldCase ? impl.relative(root.toLowerCase(), target.toLowerCase()) : impl.relative(root, target);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${impl.sep}`) && !impl.isAbsolute(rel));
 }
