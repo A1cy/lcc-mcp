@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { test } from 'node:test';
+import { runCommand } from '../src/install/service.mjs';
 import { runDoctor } from '../src/cli/doctor.mjs';
 import { getJson, waitFor } from '../src/install/system.mjs';
 import { freePort, listen } from '../src/server.mjs';
@@ -71,6 +72,28 @@ test('failure 2: the claude command is not on PATH', async () => {
     assert.match(f?.detail || '', /The command "claude" was not found/);
     assert.match(f?.fix || '', /npm install -g @anthropic-ai\/claude-code/);
     assert.ok(f?.fix?.includes(i.paths.configFile));
+  } finally {
+    await i.cleanup();
+  }
+});
+
+test('failure 2b: a Claude Code too old to fence its sessions', async () => {
+  const i = await install(['--tunnel', 'none']);
+  try {
+    const healthy = await runDoctor({ paths: i.paths, env: i.env });
+    assert.match(finding(healthy, 'Claude Code')?.detail || '', /, version 2\.1\.346$/);
+    /** @type {import('../src/install/service.mjs').Runner} */
+    const old = (file, args) => (args.includes('--version') ? { code: 0, stdout: '2.1.294 (Claude Code)\n', stderr: '' } : runCommand(file, args));
+    const report = await runDoctor({ paths: i.paths, env: i.env, run: old });
+    assert.deepEqual(failed(report), ['Claude Code']);
+    const f = finding(report, 'Claude Code');
+    assert.match(f?.detail || '', /is version 2\.1\.294\. A dispatched session is only fenced to the shared folders from 2\.1\.295 on\./);
+    assert.match(f?.fix || '', /^Update it with: npm install -g @anthropic-ai\/claude-code$/);
+    /** @type {import('../src/install/service.mjs').Runner} */
+    const silent = (file, args) => (args.includes('--version') ? { code: 1, stdout: '', stderr: 'no' } : runCommand(file, args));
+    const unknown = await runDoctor({ paths: i.paths, env: i.env, run: silent });
+    assert.deepEqual(failed(unknown), []);
+    assert.match(finding(unknown, 'Claude Code')?.detail || '', /its version could not be read/);
   } finally {
     await i.cleanup();
   }

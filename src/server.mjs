@@ -151,6 +151,11 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
       /** @param {any} args */
       const handler = async (args) => {
         const started = Date.now();
+        // Over HTTP the off switch answers before a call gets this far. Over stdio this is the switch.
+        if (store.isOff()) {
+          store.logCall({ tool: tool.name, ok: false, refused: 'off_switch', ms: 0, ip: ctx.ip, args: summarize(args) });
+          return { ...text({ ok: false, refused: 'off_switch', error: 'lcc-mcp is switched off on this computer. The owner turns it back on with "lcc-mcp on".' }), isError: true };
+        }
         try {
           /** @type {any} */
           const out = await tool.handler(args || {}, ctx);
@@ -263,7 +268,7 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
     }
   });
 
-  return { server, auth, tools: toolList, sessions, config };
+  return { server, auth, tools: toolList, sessions, config, buildServer };
 }
 
 /**

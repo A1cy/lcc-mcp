@@ -21,6 +21,7 @@ const COMMANDS = {
   uninstall: { summary: 'Remove the service, the config and the keys', load: () => import('../src/cli/manage.mjs').then((m) => ({ run: m.uninstall })) },
   serve: { summary: 'Run the server in the foreground', load: () => import('../src/cli/serve.mjs') },
   supervise: { summary: 'Run the server and the tunnel and keep both alive (the service runs this)', load: () => import('../src/cli/supervise.mjs') },
+  stdio: { summary: 'Speak MCP on stdin and stdout, for a local client or a directory that inspects the tools', load: () => import('../src/cli/stdio.mjs') },
 };
 
 function help() {
@@ -51,6 +52,12 @@ async function main() {
   if (!entry) {
     console.error(`lcc-mcp: unknown command "${command}". Run "lcc-mcp help".`);
     return 2;
+  }
+  // Asking for help never runs the command. init prints its own, longer text.
+  if (command !== 'init' && (args.includes('--help') || args.includes('-h'))) {
+    console.log(`lcc-mcp ${command}: ${entry.summary}`);
+    console.log('Run "lcc-mcp help" for every command.');
+    return 0;
   }
   const mod = await entry.load();
   return await mod.run(args);

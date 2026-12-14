@@ -13,6 +13,9 @@ import { currentBase, readTunnelState } from './supervise.mjs';
 
 /** @typedef {{ name: string, state: 'pass' | 'fail' | 'note', detail: string, fix?: string }} Finding */
 
+/** The first Claude Code that can run a hook which refuses when the hook itself fails. */
+export const MIN_CLAUDE_CODE = [2, 1, 295];
+
 /**
  * Walk the same discovery steps Claude takes before it can sign in.
  * @param {string} base
@@ -94,8 +97,22 @@ export async function runDoctor({ paths, env = process.env, fetchImpl = fetch, r
   }
 
   // Claude Code, for dispatch_session.
-  if (resolveProgram(config.dispatch.claude, [], platform, env)) {
-    pass('Claude Code', config.dispatch.claude);
+  const claude = resolveProgram(config.dispatch.claude, ['--version'], platform, env);
+  if (claude) {
+    // The fence of a dispatched session is a hook that must fail closed, which older versions cannot do.
+    const said = run(claude.file, claude.args);
+    const found = said.code === 0 ? /(\d+)\.(\d+)\.(\d+)/.exec(said.stdout) : null;
+    const version = found ? found.slice(1, 4).map(Number) : null;
+    const tooOld = version ? [0, 1, 2].reduce((sign, i) => sign || Math.sign(version[i] - MIN_CLAUDE_CODE[i]), 0) < 0 : false;
+    if (tooOld) {
+      fail(
+        'Claude Code',
+        `${config.dispatch.claude} is version ${version?.join('.')}. A dispatched session is only fenced to the shared folders from ${MIN_CLAUDE_CODE.join('.')} on.`,
+        'Update it with: npm install -g @anthropic-ai/claude-code',
+      );
+    } else {
+      pass('Claude Code', `${config.dispatch.claude}${version ? `, version ${version.join('.')}` : ' (its version could not be read)'}`);
+    }
   } else {
     fail(
       'Claude Code',

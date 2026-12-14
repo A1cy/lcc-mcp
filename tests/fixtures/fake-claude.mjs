@@ -21,6 +21,11 @@ const value = (flag) => {
 /** @param {Record<string, unknown>} row */
 const emit = (row) => process.stdout.write(`${JSON.stringify(row)}\n`);
 
+if (argv.includes('--version')) {
+  console.log(`${process.env.FAKE_CLAUDE_VERSION || '2.1.346'} (Claude Code)`);
+  process.exit(0);
+}
+
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 prompt = prompt.trim();
