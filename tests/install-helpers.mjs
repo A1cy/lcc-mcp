@@ -4,13 +4,13 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tempDir } from './helpers.mjs';
+import { FAKE_CLAUDE, tempDir } from './helpers.mjs';
 import { runInit } from '../src/cli/init.mjs';
 import { recordedService } from '../src/install/service.mjs';
 import { appPaths } from '../src/paths.mjs';
 import { portInUse } from '../src/install/system.mjs';
 
-export const FAKE_CLAUDE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
+export { FAKE_CLAUDE };
 export const FAKE_TUNNEL = fileURLToPath(new URL('./fixtures/fake-cloudflared.mjs', import.meta.url));
 export const FAKE_TAILSCALE = fileURLToPath(new URL('./fixtures/fake-tailscale.mjs', import.meta.url));
 

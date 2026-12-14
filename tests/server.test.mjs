@@ -40,7 +40,13 @@ test('full sign in, then tools/list shows the five tools, and read_file and stat
     assert.equal(status.isError, false);
     assert.equal(status.data.name, 'lcc-mcp');
     assert.equal(status.data.shell.enabled, false);
+    assert.equal(status.data.version, '0.0.0-test');
+    assert.ok(Number.isInteger(status.data.uptime_seconds) && status.data.uptime_seconds >= 0);
+    assert.deepEqual(status.data.sessions, { running: 0, dispatched: 0, max: 3 });
+    assert.equal(status.data.system.platform, process.platform);
     assert.ok(status.data.system.cpus > 0);
+    assert.ok(status.data.system.memory_total_mb > 0);
+    assert.equal(status.data.system.load.length, 3);
     assert.equal('error' in status.data, false);
   } finally {
     await s.close();

@@ -2,13 +2,15 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { readTunnelState } from '../src/cli/supervise.mjs';
 import { readSupervisor } from '../src/install/service.mjs';
 import { getJson, parseFlags, waitFor } from '../src/install/system.mjs';
 import { callTool, listTools, signIn } from '../src/oauth-client.mjs';
-import { FAKE_TAILSCALE, FAKE_TUNNEL, freshHome, install, tempDir } from './install-helpers.mjs';
+import { FAKE_CLAUDE, FAKE_TAILSCALE, FAKE_TUNNEL, freshHome, install, tempDir } from './install-helpers.mjs';
 
 /** @param {string} text @param {RegExp} re */
 const count = (text, re) => (text.match(re) || []).length;
@@ -176,6 +178,23 @@ test('on Windows, init asks which shell to use and lists the ones it found', asy
   } finally {
     await i.cleanup();
   }
+});
+
+// The test above hands init a made up Windows. This one runs the real command on a real one.
+test('on a real Windows computer, the command itself asks and lists shells that are there', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const home = freshHome();
+  const cli = fileURLToPath(new URL('../bin/lcc-mcp.mjs', import.meta.url));
+  const env = { ...process.env, LCC_MCP_HOME: home.app };
+  const r = spawnSync(process.execPath, [cli, 'init', '--tunnel', 'none', '--root', home.root, '--service', 'none', '--claude', FAKE_CLAUDE, '--port', '47989'], { env, input: '2\n', encoding: 'utf8', windowsHide: true });
+  const text = `${r.stdout}${r.stderr}`;
+  assert.equal(r.status, 0, text);
+  const found = /which shell should it use\? Found on this computer: ([a-z, ]+)\./.exec(text);
+  assert.ok(found, text);
+  const shells = found[1].split(', ');
+  assert.ok(shells.length >= 2 && shells.includes('cmd'), `a Windows computer has cmd and at least one more: ${found[1]}`);
+  const config = JSON.parse(readFileSync(join(home.app, 'config.json'), 'utf8'));
+  assert.equal(config.shell.program, shells[1], 'the second shell in the list was the one picked');
+  assert.equal(config.shell.enabled, false);
 });
 
 test('without --yes, init asks for the tunnel and the folder', async () => {

@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const LIMIT_SECONDS = 180;
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const standInClaude = join(repo, 'tests', 'fixtures', 'fake-claude.mjs');
+const { version } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
 const argv = process.argv.slice(2);
 const keep = argv.includes('--keep');
 const serviceFlag = argv.includes('--service') ? ['--service', argv[argv.indexOf('--service') + 1]] : [];
@@ -131,7 +132,14 @@ async function main() {
   const status = await callTool(session, 'status');
   must(status.data.ok === true, `status did not answer: ${JSON.stringify(status.data)}`);
   const firstAnswer = Date.now() - sinceInstall;
+  const st = status.data;
+  must(st.version === version, `status says version ${st.version}, the package is ${version}`);
+  must(Number.isInteger(st.uptime_seconds) && st.uptime_seconds >= 0, 'status has no uptime');
+  must(st.sessions?.dispatched === 0 && st.sessions?.running === 0, 'status does not count dispatched sessions');
+  must(st.system?.platform === process.platform && st.system?.cpus > 0 && st.system?.memory_total_mb > 0, 'status has no system numbers');
+  must(!('error' in st) && status.isError === false, 'status came back with an error');
   ok('Sign in with the owner key, and the status tool answers', `${(firstAnswer / 1000).toFixed(1)} s from install to first answer`);
+  console.log(`       status: version ${st.version}, up ${st.uptime_seconds} s, ${st.sessions.dispatched} sessions dispatched, ${st.system.platform} ${st.system.arch}, ${st.system.cpus} CPUs, ${st.system.memory_total_mb} MB`);
 
   // 4. read_file and its fence.
   const file = await callTool(session, 'read_file', { path: 'hello.txt' });
