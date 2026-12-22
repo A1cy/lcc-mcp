@@ -43,8 +43,14 @@ export const STARTER_RULES = [
   },
   {
     name: 'secrets-files',
+    // A name counts at the start, or after a space, a slash, a quote, = or :, or after a sign a
+    // shell puts between words (; , | & < > a backtick, and the brackets of a group or a list), or
+    // after the @ that curl and others put before a file to send (curl -d @.env), and unless a
+    // letter, a digit, _, . or - follows it. The keys folders are names like the rest: .ssh needs no
+    // slash in front (cd ~ && tar cz .ssh) and none after (tar cz ~/.ssh | base64). A name that only
+    // the shell puts together gets past the rule: ~/.ss? and ~/.{ssh,aws} are two.
     match:
-      '(^|[\\s/\\\\\'"=:])(\\.env(\\.[\\w.-]+)?|id_(rsa|ed25519|ecdsa|dsa)|\\.netrc|\\.npmrc|\\.pgpass|credentials(\\.json)?|[\\w.-]+\\.(pem|key|p12|pfx))(?![\\w.-])|[/\\\\]\\.(ssh|aws|gnupg)([/\\\\]|$)',
+      '(^|[\\s/\\\\\'"`=:;,|&<>(){}@])(\\.env(\\.[\\w.-]+)?|id_(rsa|ed25519|ecdsa|dsa)|\\.netrc|\\.npmrc|\\.pgpass|credentials(\\.json)?|[\\w.-]+\\.(pem|key|p12|pfx)|\\.(ssh|aws|gnupg))(?![\\w.-])',
     action: 'refuse',
     tools: ['shell', 'read_file'],
   },
@@ -56,15 +62,18 @@ export const STARTER_RULES = [
 ];
 
 /**
- * Starter patterns as 0.1.0 shipped them. init saves the rules in the config file, so an install keeps
- * the old text for good. parseConfig swaps a pattern that is still word for word one of these for the
- * one above. A rule the owner changed is not touched.
+ * Starter patterns as earlier releases shipped them: the first three in 0.1.0, secrets-files in 0.1.0
+ * and 0.1.1. init saves the rules in the config file, so an install keeps the old text for good.
+ * parseConfig swaps a pattern that is still word for word one of these for the one above. A rule the
+ * owner changed is not touched.
  * @type {Record<string, string>}
  */
 export const SUPERSEDED = {
   'push-to-main': 'git\\s+push\\b.*\\b(main|master|HEAD)\\b|git\\s+push\\b(\\s+-[\\w-]+)*(\\s+[\\w./:@-]+)?\\s*($|[;&|])',
   'force-push': 'git\\s+push\\b.*(--force\\b|--force-with-lease\\b|\\s-f\\b)',
   'recursive-delete': '\\brm\\s+(-[a-z]*r[a-z]*\\b|--recursive\\b)|\\bRemove-Item\\b.*-Recurse|\\b(rd|rmdir|del)\\s+/s\\b|\\bgit\\s+clean\\s+-[a-z]*f',
+  'secrets-files':
+    '(^|[\\s/\\\\\'"=:])(\\.env(\\.[\\w.-]+)?|id_(rsa|ed25519|ecdsa|dsa)|\\.netrc|\\.npmrc|\\.pgpass|credentials(\\.json)?|[\\w.-]+\\.(pem|key|p12|pfx))(?![\\w.-])|[/\\\\]\\.(ssh|aws|gnupg)([/\\\\]|$)',
 };
 
 /** @param {Rule[]} rules @returns {Rule[]} */

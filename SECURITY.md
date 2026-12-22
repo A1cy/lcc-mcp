@@ -44,6 +44,9 @@ So the question for every default is: if Claude is tricked right now, how bad is
 - On Windows the fence is tested against a stand-in for Claude Code. The real one has not been run against it.
 - On Windows a `%` in a folder path can expand when a `.cmd` program is started. Avoid shared folders with `%` in the name.
 - A request body is refused with a 413 past 16 KB before sign in and past 2 MB after it.
+- Every name after `@` in a prompt is checked against the shared folders before a session starts, and the server answers nothing else during the check. A prompt with more than 2000 `@` signs is refused. So is one whose names take more than 2 seconds to check.
+- The starter rule for secrets knows a short list of names: `.env`, the SSH key names (`id_rsa` and the like), `.netrc`, `.npmrc`, `.pgpass`, `credentials`, files ending in `.pem`, `.key`, `.p12` or `.pfx`, and the folders `.ssh`, `.aws` and `.gnupg`. A secret under another name (`prod.env`, `~/.kube/config`) is not refused. Add a rule of your own for it.
+- One path lookup that has started is finished, in the `@` check and in `read_file`. A lookup takes well under a millisecond as a rule. On Linux one took over 5 seconds in tests, on a path through a very deep folder tree with links back into it, and `read_file`, which looks a file's path up twice, took over 10 seconds on that path. Building such a tree takes write access to a shared folder, and only a signed in connector can send the path.
 - Your own Claude Code hooks run in a dispatched session too. If one of them prints text into every session (a `SessionStart` hook that loads your notes, for example), that text is in the session and the caller can ask for it. `lcc-mcp doctor` notes such a hook when it is in your settings file. It does not look inside plugins.
 - The session fence is a Claude Code hook. A policy on a managed computer can stop hooks (`allowManagedHooksOnly`). Then the answer of every dispatched session is withheld and `lcc-mcp doctor` names the policy. The session may still have read a file outside the shared folders before lcc-mcp ended it. What it read never reaches the caller.
 - The caller's address in the log and in the sign in lock is the one the tunnel writes in `X-Forwarded-For`. Behind a proxy of your own that leaves that header out, every caller shares one address, so one person's wrong keys lock everyone out for 15 minutes. A proxy that puts a loopback name in `Host` is refused with a 421: set it to pass the original `Host`.
@@ -51,4 +54,4 @@ So the question for every default is: if Claude is tricked right now, how bad is
 
 ## Supported versions
 
-The latest release gets fixes. 0.1.1 fixes eight holes in 0.1.0 (SR-1 to SR-8 in `CHANGELOG.md`), so update if you run 0.1.0.
+The latest release gets fixes. 0.1.1 fixed eight holes in 0.1.0 and 0.1.2 fixes two more (SR-1 to SR-10 in `CHANGELOG.md`), so update if you run 0.1.0 or 0.1.1.

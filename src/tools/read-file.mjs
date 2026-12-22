@@ -24,28 +24,52 @@ function real(p) {
 }
 
 /**
+ * @typedef {object} FenceFolders
+ * @property {string[]} rootPaths     the shared folders as the disk stores them
+ * @property {string[]} deniedPaths   the bridge's own folders as the disk stores them
+ * @property {string[]} typedRoots    rootPaths, then the shared folders as the config spells them
+ * @property {string[]} typedDenied   deniedPaths, then the bridge's own folders as they were given
+ */
+
+/**
+ * The folders of the fence, read from the disk. Each one costs a call to the disk, so a caller that
+ * checks many paths in one go (the @ names of a prompt) reads them once and passes them along.
+ * @param {string[]} roots     as written in the config
+ * @param {string[]} denied    folders that are never readable
+ * @returns {FenceFolders}
+ */
+export function fenceFolders(roots, denied) {
+  const typed = roots.map((r) => path.resolve(expandHome(r)));
+  const rootPaths = typed.map((r) => real(r));
+  const deniedPaths = denied.map((d) => real(d));
+  // A folder with no link on the way to it is spelled the same both ways. Once is enough.
+  const typedRoots = [...new Set([...rootPaths, ...typed])];
+  const typedDenied = [...new Set([...deniedPaths, ...denied.map((d) => path.resolve(d))])];
+  return { rootPaths, deniedPaths, typedRoots, typedDenied };
+}
+
+/**
  * Resolve a requested path and decide whether it may be read. Symlinks are followed first, so a link
  * inside a root that points outside it is refused.
  * @param {string} input       taken as it is. A caller that wants white space dropped does so itself.
  * @param {string[]} roots     as written in the config
  * @param {string[]} denied    folders that are never readable: the bridge's own config and state
  * @param {boolean} [loose]     true where the disk may ignore letter case (macOS)
+ * @param {FenceFolders} [folders]  from fenceFolders() for these same roots and denied, when the caller has read them already
  * @returns {{ ok: true, path: string } | { ok: false, reason: string, missing?: boolean }}
  */
-export function resolveAllowed(input, roots, denied, loose = LOOSE_CASE) {
+export function resolveAllowed(input, roots, denied, loose = LOOSE_CASE, folders) {
   if (!roots.length) return { ok: false, reason: 'No folders are shared. Add one to "roots" in the lcc-mcp config file.' };
-  const rootPaths = roots.map((r) => real(path.resolve(expandHome(r))));
+  const { rootPaths, deniedPaths, typedRoots, typedDenied } = folders ?? fenceFolders(roots, denied);
   const expanded = expandHome(String(input || ''));
   const lexical = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(rootPaths[0], expanded);
-  const deniedPaths = denied.map((d) => real(d));
   const outside = `That path is outside the shared folders (${roots.join(', ')}).`;
 
   // Check the path as written first, so a refusal never reveals whether something exists elsewhere.
   // Where the disk may ignore case, the bridge's own folder is refused in any spelling.
-  if ([...deniedPaths, ...denied.map((d) => path.resolve(d))].some((d) => isInside(d, lexical, path, loose))) {
+  if (typedDenied.some((d) => isInside(d, lexical, path, loose))) {
     return { ok: false, reason: "That path is inside lcc-mcp's own folder, which is never readable through the bridge." };
   }
-  const typedRoots = [...rootPaths, ...roots.map((r) => path.resolve(expandHome(r)))];
   const exact = typedRoots.some((r) => isInside(r, lexical));
   if (!exact && !(loose && typedRoots.some((r) => isInside(r, lexical, path, true)))) return { ok: false, reason: outside };
   // A spelling that only matches with case folded gets "outside" when nothing is there, never "no such file".
