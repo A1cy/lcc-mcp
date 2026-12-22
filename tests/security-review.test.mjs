@@ -244,10 +244,12 @@ test('SR-9: a path is judged the same with the folders handed in as with the fol
       for (const p of asked) assert.deepEqual(resolveAllowed(p, roots, denied, loose, folders), resolveAllowed(p, roots, denied, loose), JSON.stringify([p, roots.length, denied.length, loose]));
     }
   }
-  // And the answers are the ones the fence has always given.
+  // And the answers are the ones the fence has always given. The path in an answer is the one the
+  // disk stores. On Windows that can be a longer spelling than the one asked for, when a folder on
+  // the way has a short name as well (RUNNER~1).
   const denied = [paths.configDir, paths.stateDir, paths.logDir];
   const folders = fenceFolders([root], denied);
-  assert.deepEqual(resolveAllowed('inside.txt', [root], denied, false, folders), { ok: true, path: join(root, 'inside.txt') });
+  assert.deepEqual(resolveAllowed('inside.txt', [root], denied, false, folders), { ok: true, path: fs.realpathSync.native(join(root, 'inside.txt')) });
   assert.equal(resolveAllowed(outside, [root], denied, false, folders).ok, false);
   assert.equal(resolveAllowed(join(paths.configDir, 'config.json'), [root], denied, false, folders).ok, false);
   const nothing = resolveAllowed('nothing.txt', [root], denied, false, folders);
