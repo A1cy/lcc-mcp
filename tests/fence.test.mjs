@@ -23,7 +23,7 @@ function setup() {
   mkdirSync(join(box.root, 'sub'));
   writeFileSync(join(box.dir, 'outside.txt'), 'outside\n');
   box.store.newOwnerKey();
-  const fence = { roots: [box.root], denied: [box.paths.configDir, box.paths.stateDir, box.paths.logDir] };
+  const fence = { roots: [box.root], denied: [box.paths.configDir, box.paths.stateDir, box.paths.logDir], rules: [] };
   /** @param {string} tool @param {Record<string, unknown>} input @param {string} [cwd] */
   const ask = (tool, input, cwd = box.root) => decide({ tool_name: tool, tool_input: input, cwd }, fence);
   return { ...box, fence, ask };
@@ -37,7 +37,7 @@ test('Read: inside is allowed, outside and the bridge folder are refused', () =>
   assert.equal(ask('Read', { file_path: join(homedir(), '.ssh', 'id_ed25519') }).allow, false);
   assert.equal(ask('Read', { file_path: join(root, '..', 'outside.txt') }).allow, false);
   assert.equal(ask('Read', {}).allow, false, 'no file named');
-  assert.deepEqual(ask('Read', { file_path: join(root, 'not-there.txt') }), { allow: true }, "a missing file inside is the tool's own error to report");
+  assert.deepEqual(ask('Read', { file_path: join(root, 'not-there.txt') }), { allow: false, reason: 'No such file or folder.' });
 });
 
 test('Read: a link inside that points outside is refused', { skip: process.platform === 'win32' }, () => {

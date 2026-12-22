@@ -1,6 +1,6 @@
 {
   "name": "lcc-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local Cloud Claude: let Claude Duet work on your own machine through a tunnel you own. No cloud relay in the middle.",
   "type": "module",
   "bin": {

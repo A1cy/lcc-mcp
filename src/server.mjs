@@ -95,11 +95,14 @@ function refuseLarge(req, res, limit = MAX_BODY) {
  * @param {string | undefined} type
  * @returns {Record<string, any>}
  */
-function parseForm(raw, type) {
+function parseForm(raw, type, lists = false) {
   if ((type || '').includes('application/json')) {
     try {
       const v = JSON.parse(raw || '{}');
-      return v && typeof v === 'object' ? v : {};
+      if (!v || typeof v !== 'object') return {};
+      // Only text is passed on, and lists of text where the caller asks for them.
+      const text = (/** @type {unknown} */ x) => typeof x === 'string';
+      return Object.fromEntries(Object.entries(v).filter(([, x]) => text(x) || (lists && Array.isArray(x) && x.every(text))));
     } catch {
       return {};
     }
@@ -240,7 +243,16 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
   }
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || '/', 'http://local');
+    // A request line can carry an address that does not parse ("//"). Nothing awaits this function, so
+    // an error thrown out here would end the whole server, before any sign in.
+    /** @type {URL} */
+    let url;
+    try {
+      url = new URL(req.url || '/', 'http://local');
+    } catch {
+      store.logCall({ refused: 'bad_address', ip: clientAddress(req, askedFor(req, publicHostname) === 'public') });
+      return send(res, 400, { error: 'bad_request', error_description: 'The request address could not be read.' });
+    }
     let path = url.pathname;
     if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
     const target = askedFor(req, publicHostname);
@@ -264,7 +276,7 @@ export function createApp({ store, config: given, version, addons, alsoDeny, now
         return send(res, 200, auth.authServerMetadata());
       }
       if (path === '/register' && req.method === 'POST') {
-        const r = auth.register(parseForm(await readBody(req, MAX_OPEN_BODY), req.headers['content-type']), ip);
+        const r = auth.register(parseForm(await readBody(req, MAX_OPEN_BODY), req.headers['content-type'], true), ip);
         store.logCall({ oauth: 'register', ok: r.status === 201, ...(r.status === 429 ? { refused: r.json.error } : {}), ip });
         return send(res, r.status, r.json);
       }

@@ -26,7 +26,7 @@ function real(p) {
 /**
  * Resolve a requested path and decide whether it may be read. Symlinks are followed first, so a link
  * inside a root that points outside it is refused.
- * @param {string} input
+ * @param {string} input       taken as it is. A caller that wants white space dropped does so itself.
  * @param {string[]} roots     as written in the config
  * @param {string[]} denied    folders that are never readable: the bridge's own config and state
  * @param {boolean} [loose]     true where the disk may ignore letter case (macOS)
@@ -35,7 +35,7 @@ function real(p) {
 export function resolveAllowed(input, roots, denied, loose = LOOSE_CASE) {
   if (!roots.length) return { ok: false, reason: 'No folders are shared. Add one to "roots" in the lcc-mcp config file.' };
   const rootPaths = roots.map((r) => real(path.resolve(expandHome(r))));
-  const expanded = expandHome(String(input || '').trim());
+  const expanded = expandHome(String(input || ''));
   const lexical = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(rootPaths[0], expanded);
   const deniedPaths = denied.map((d) => real(d));
   const outside = `That path is outside the shared folders (${roots.join(', ')}).`;
@@ -114,7 +114,8 @@ export function readFileTool(config, paths, alsoDeny = []) {
     inputSchema: { path: z.string(), max_bytes: z.number().int().positive().optional() },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     handler(args) {
-      const allowed = resolveAllowed(args.path, config.roots, denied);
+      const asked = String(args.path || '').trim();
+      const allowed = resolveAllowed(asked, config.roots, denied);
       if (!allowed.ok) return { ok: false, refused: 'fence', error: allowed.reason };
       const rule = checkRules(config.rules, 'read_file', allowed.path);
       if (rule) return { ok: false, refused: `rule:${rule.name}`, error: `Refused by the rule "${rule.name}" in the lcc-mcp config file.` };
@@ -142,7 +143,7 @@ export function readFileTool(config, paths, alsoDeny = []) {
       let head;
       try {
         head = readHead(allowed.path, maxBytes, st, () => {
-          const again = resolveAllowed(args.path, config.roots, denied);
+          const again = resolveAllowed(asked, config.roots, denied);
           if (!again.ok || again.path !== allowed.path) return null;
           try {
             return statSync(again.path);

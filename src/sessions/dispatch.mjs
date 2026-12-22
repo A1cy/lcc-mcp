@@ -95,7 +95,7 @@ export function fenceHook(fenceFile, node = process.execPath, platform = process
  */
 export function sessionSettings(paths, fenceFile) {
   const own = [...new Set([paths.configDir, paths.stateDir, paths.logDir])].map((d) => `Read(${rulePath(d)}/**)`);
-  const secrets = ['~/.ssh/**', '~/.aws/**', '~/.gnupg/**', '~/.netrc', '~/.npmrc', '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/id_rsa', '**/id_ed25519'].map((g) => `Read(${g})`);
+  const secrets = ['~/.ssh/**', '~/.aws/**', '~/.gnupg/**', '**/.ssh/**', '**/.aws/**', '**/.gnupg/**', '~/.netrc', '~/.npmrc', '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*.p12', '**/*.pfx', '**/id_rsa', '**/id_ed25519', '**/id_ecdsa', '**/id_dsa', '**/.netrc', '**/.npmrc', '**/.pgpass', '**/credentials', '**/credentials.json'].map((g) => `Read(${g})`);
   const permissions = { deny: [...DENIED_TOOLS, ...own, ...secrets] };
   if (!fenceFile) return { permissions };
   return {
@@ -127,6 +127,9 @@ export function sessionArgs(uuid, settingsFile) {
     '--verbose',
     '--strict-mcp-config',
     '--setting-sources', 'user',
+    // A prompt that starts with /name would load that skill or command of the owner's, a file outside
+    // every shared folder, with no tool call for the fence to see.
+    '--disable-slash-commands',
     '--tools', SESSION_TOOLS,
     '--settings', settingsFile,
   ];
@@ -249,7 +252,7 @@ export function createSessions({ config, paths }) {
     const where = resolveAllowed(String(input.folder ?? '').trim() || '.', config.roots, denied);
     if (!where.ok) return { ok: false, refused: 'fence', error: where.reason };
     if (!statSync(where.path).isDirectory()) return { ok: false, error: 'folder is a file. Give a folder.' };
-    const mention = outsideMention(prompt, where.path, config.roots, denied);
+    const mention = outsideMention(prompt, where.path, config.roots, denied, config.rules);
     if (mention) {
       return { ok: false, refused: 'fence', error: `The prompt names a file with @ that a dispatched session may not read: ${mention.mention.slice(0, 200)}. ${mention.reason} Do not look for another way to the same file. Tell the owner.` };
     }
@@ -260,7 +263,7 @@ export function createSessions({ config, paths }) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const settingsFile = path.join(home, 'settings.json');
     const fenceFile = path.join(home, 'fence.json');
-    writeFileSync(fenceFile, JSON.stringify({ roots: config.roots, denied }, null, 2), { mode: 0o600 });
+    writeFileSync(fenceFile, JSON.stringify({ roots: config.roots, denied, rules: config.rules }, null, 2), { mode: 0o600 });
     writeFileSync(settingsFile, JSON.stringify(sessionSettings(paths, fenceFile), null, 2), { mode: 0o600 });
 
     const cmd = resolveClaude(config.dispatch.claude, sessionArgs(uuid, settingsFile));

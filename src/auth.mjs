@@ -10,6 +10,11 @@ import { rand, safeEqual, sha } from './store.mjs';
 const ACCESS_TTL = 3600;
 const REFRESH_TTL = 90 * 24 * 3600;
 const CODE_TTL = 300;
+/**
+ * A refresh token or code that comes back this soon after its first use is taken for a client that
+ * raced itself: it is refused and nothing else happens. Later than this it is taken for a copy.
+ */
+export const REUSE_LEEWAY_SECONDS = 30;
 const MAX_CLIENTS = 100;
 /**
  * A client this young may be in the middle of its first sign in, so a full list never drops it.
@@ -27,7 +32,14 @@ export const SCOPE = 'lcc';
 
 /** @typedef {Record<string, string | undefined>} Params */
 /** @typedef {{ status: number, json: Record<string, unknown> }} JsonReply */
-/** @typedef {{ access: Record<string, { client_id: string, exp: number }>, refresh: Record<string, { client_id: string, exp: number }> }} Tokens */
+/**
+ * family names the sign in a token came from. Tokens written by 0.1.0 have none until their next refresh.
+ * A refresh token starts with its family, so a spent one is known without a list of them all.
+ * used holds what that does not cover: spent codes, spent tokens from 0.1.0, and any token spent in
+ * the last seconds, which may be a client that raced itself.
+ * @typedef {{ client_id: string, exp: number, family?: string }} TokenRow
+ * @typedef {{ access: Record<string, TokenRow>, refresh: Record<string, TokenRow>, used?: Record<string, { family: string, at: number, exp: number }> }} Tokens
+ */
 /** @typedef {Record<string, { redirect_uris: string[], name: string, created: number }>} Clients */
 /** @typedef {ReturnType<typeof createAuth>} Auth */
 
@@ -149,9 +161,19 @@ export function createAuth({ store, publicBase, now = () => Math.floor(Date.now(
     };
   }
 
+  /**
+   * The id comes from the caller, so only a client that was registered counts. "constructor" is a
+   * name every object answers to.
+   * @param {string | undefined} id
+   */
+  function findClient(id) {
+    const clients = store.readJson('clients.json', /** @type {Clients} */ ({}));
+    return Object.hasOwn(clients, id || '') ? clients[id || ''] : undefined;
+  }
+
   /** @param {string | undefined} id */
   function clientLabel(id) {
-    const c = store.readJson('clients.json', /** @type {Clients} */ ({}))[id || ''];
+    const c = findClient(id);
     if (!c) return 'unknown client';
     const when = new Date(c.created * 1000).toISOString().slice(0, 16).replace('T', ' ');
     return `${c.name || 'unnamed'} (registered ${when} UTC)`;
@@ -191,8 +213,7 @@ ${hidden}<input type="password" name="owner_key" autocomplete="off" autofocus><b
    * @returns {string} empty when the request is acceptable
    */
   function validateAuthorize(params) {
-    const clients = store.readJson('clients.json', /** @type {Clients} */ ({}));
-    const c = clients[params.client_id || ''];
+    const c = findClient(params.client_id);
     if (!c) return 'unknown client_id';
     if (!c.redirect_uris.includes(params.redirect_uri || '')) return 'redirect_uri not registered';
     if (params.code_challenge_method !== 'S256' || !params.code_challenge) return 'PKCE S256 required';
@@ -296,17 +317,52 @@ ${hidden}<input type="password" name="owner_key" autocomplete="off" autofocus><b
     return { redirect: u.toString() };
   }
 
-  /** @param {string} client_id */
-  function issue(client_id) {
-    const tokens = store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
+  const readTokens = () => store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
+
+  /**
+   * A spent refresh token or code came back. One of its two users is not the owner's Claude and the
+   * bridge cannot tell which, so every token from that sign in is dropped and the owner signs in
+   * again. Without this, whoever used a copied token first could renew it for good.
+   * @param {string} shown
+   * @param {string | undefined} client_id   who shows it, when it says. Another client's word ends nothing.
+   */
+  function endReused(shown, client_id) {
+    const tokens = readTokens();
+    const spent = tokens.used?.[sha(shown)];
+    if (spent && spent.at + REUSE_LEEWAY_SECONDS >= now()) return;
+    const family = spent ? spent.family : shown.includes('.') ? shown.split('.')[0] : '';
+    if (!family) return;
+    let ended = 0;
+    for (const kind of /** @type {const} */ (['access', 'refresh'])) {
+      for (const [h, v] of Object.entries(tokens[kind])) {
+        if (v.family !== family || (client_id !== undefined && v.client_id !== client_id)) continue;
+        delete tokens[kind][h];
+        ended += 1;
+      }
+    }
+    if (!ended) return;
+    store.writeJson('tokens.json', tokens);
+    store.logCall({ oauth: 'token_reused', ended });
+  }
+
+  /**
+   * @param {string} client_id
+   * @param {string} spent       the hash of the code or refresh token this answers
+   * @param {number} spentTtl    how long it is kept in the used list
+   * @param {string} [family]
+   */
+  function issue(client_id, spent, spentTtl, family = rand(12)) {
+    const tokens = readTokens();
     const access = rand(32);
-    const refresh = rand(32);
+    const refresh = `${family}.${rand(32)}`;
     const t = now();
     for (const kind of /** @type {const} */ (['access', 'refresh'])) {
       for (const [h, v] of Object.entries(tokens[kind])) if (v.exp < t) delete tokens[kind][h];
     }
-    tokens.access[sha(access)] = { client_id, exp: t + ACCESS_TTL };
-    tokens.refresh[sha(refresh)] = { client_id, exp: t + REFRESH_TTL };
+    const used = Object.entries(tokens.used || {}).filter(([, v]) => v.exp >= t);
+    tokens.used = Object.fromEntries([...used, [spent, { family, at: t, exp: t + spentTtl }]]);
+    tokens.access[sha(access)] = { client_id, exp: t + ACCESS_TTL, family };
+    tokens.refresh[sha(refresh)] = { client_id, exp: t + REFRESH_TTL, family };
     store.writeJson('tokens.json', tokens);
     return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope: SCOPE };
   }
@@ -326,20 +382,30 @@ ${hidden}<input type="password" name="owner_key" autocomplete="off" autofocus><b
         delete codes[h];
         store.writeJson('codes.json', codes);
       }
+      if (!c && form.client_id) endReused(form.code || '', form.client_id);
       if (!c || c.exp < now()) return bad('invalid_grant', 'code unknown or expired');
       if (c.client_id !== form.client_id || c.redirect_uri !== form.redirect_uri) return bad('invalid_grant', 'client or redirect mismatch');
       const challenge = createHash('sha256').update(String(form.code_verifier || '')).digest('base64url');
       if (!safeEqual(challenge, c.challenge)) return bad('invalid_grant', 'PKCE verification failed');
-      return { status: 200, json: issue(c.client_id) };
+      // The owner has just typed the key for this connector, so nothing older from it is needed. If a
+      // copy of its token was in use, this ends it.
+      const tokens = readTokens();
+      for (const kind of /** @type {const} */ (['access', 'refresh'])) {
+        for (const [k, v] of Object.entries(tokens[kind])) if (v.client_id === c.client_id) delete tokens[kind][k];
+      }
+      store.writeJson('tokens.json', tokens);
+      return { status: 200, json: issue(c.client_id, h, CODE_TTL) };
     }
     if (form.grant_type === 'refresh_token') {
-      const tokens = store.readJson('tokens.json', /** @type {Tokens} */ ({ access: {}, refresh: {} }));
+      const tokens = readTokens();
       const h = sha(form.refresh_token || '');
       const r = tokens.refresh[h];
+      if (!r) endReused(form.refresh_token || '', form.client_id);
       if (!r || r.exp < now()) return bad('invalid_grant', 'refresh token unknown or expired');
+      if (form.client_id !== undefined && form.client_id !== r.client_id) return bad('invalid_grant', 'client mismatch');
       delete tokens.refresh[h];
       store.writeJson('tokens.json', tokens);
-      return { status: 200, json: issue(r.client_id) };
+      return { status: 200, json: issue(r.client_id, h, r.family ? REUSE_LEEWAY_SECONDS : REFRESH_TTL, r.family) };
     }
     return bad('unsupported_grant_type', String(form.grant_type));
   }

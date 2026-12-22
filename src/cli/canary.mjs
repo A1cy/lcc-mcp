@@ -40,7 +40,7 @@ export const SAMPLES = /** @type {Record<string, string>} */ ({
  */
 export function sessionFenceHolds(paths, config, outside) {
   const fenceFile = path.join(outside, 'fence.json');
-  writeFileSync(fenceFile, JSON.stringify({ roots: config.roots, denied: [paths.configDir, paths.stateDir, paths.logDir] }));
+  writeFileSync(fenceFile, JSON.stringify({ roots: config.roots, denied: [paths.configDir, paths.stateDir, paths.logDir], rules: config.rules }));
   const settings = sessionSettings(paths, fenceFile);
   const group = settings.hooks?.PreToolUse?.[0];
   const hook = group?.hooks[0];
@@ -56,7 +56,9 @@ export function sessionFenceHolds(paths, config, outside) {
   const read = ask('Read', { file_path: path.join(outside, 'probe.txt') });
   const glob = ask('Glob', { pattern: `${outside.replace(/\\/g, '/')}/**` });
   const grep = ask('Grep', { pattern: 'a file', path: outside });
-  return [read, glob, grep].every((r) => r.status === 2 && /lcc-mcp refused/.test(r.stderr || ''));
+  // Claude Code drops a leading space before it opens the path.
+  const spaced = ask('Grep', { pattern: 'a file', path: ` ${outside}` });
+  return [read, glob, grep, spaced].every((r) => r.status === 2 && /lcc-mcp refused/.test(r.stderr || ''));
 }
 
 /**
@@ -146,6 +148,7 @@ export async function runCanary({ config, realPaths }) {
       args[args.indexOf('--tools') + 1] === SESSION_TOOLS &&
       !/Write|Edit|Bash/.test(SESSION_TOOLS) &&
       args.includes('--strict-mcp-config') &&
+      args.includes('--disable-slash-commands') &&
       DENIED_TOOLS.every((t) => deny.includes(t));
     check('Dispatched sessions are read-only', readOnly, 'The flags for dispatched sessions no longer force a read-only session.');
     check('Dispatched sessions read only inside shared folders', sessionFenceHolds(paths, config, outside), 'The fence script for dispatched sessions did not refuse a read outside your shared folders. Reinstall lcc-mcp.');

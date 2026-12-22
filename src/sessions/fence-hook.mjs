@@ -13,15 +13,37 @@
 // Each check is also written to fence.log beside the fence file. The bridge compares that log with
 // the reads the session made, and gives out no answer from a session that read something this
 // script never checked. So a Claude Code that skips its hooks, for any reason, gets nothing out.
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { expandHome } from '../paths.mjs';
+import { checkRules } from '../rules.mjs';
 import { resolveAllowed } from '../tools/read-file.mjs';
 
 export const FENCED_TOOLS = ['Read', 'Grep', 'Glob'];
 /** One line per check, next to the session's fence file. The bridge counts the lines (dispatch.mjs). */
 export const FENCE_LOG = 'fence.log';
 const GLOB_CHARS = /[*?[\]{}]/;
+
+/** @param {string} p @param {string} folder */
+const fromFolder = (p, folder) => (path.isAbsolute(p) || p.startsWith('~') ? p : path.resolve(folder, p));
+
+/**
+ * The full paths Claude Code may turn a name into before it opens it. It drops white space at both
+ * ends (Grep and Glob, Claude Code 2.1.354), so what the fence sees is not always what is opened
+ * and it has to like every one. The name as typed comes first. The name with its accents joined up
+ * counts only when something has that name: a disk can hold the other form and nothing else.
+ * @param {string} p
+ * @param {string} folder
+ * @returns {string[]}
+ */
+export function spellings(p, folder) {
+  const trimmed = p.trim();
+  const out = [p, trimmed].filter(Boolean).map((s) => fromFolder(s, folder));
+  const composed = trimmed.normalize('NFC');
+  if (composed && composed !== trimmed && existsSync(expandHome(fromFolder(composed, folder)))) out.push(fromFolder(composed, folder));
+  return [...new Set(out)];
+}
 
 /**
  * True when a file pattern could reach outside the folder it starts in: a ".." step, or, in a
@@ -33,7 +55,8 @@ const GLOB_CHARS = /[*?[\]{}]/;
  */
 function climbs(pattern) {
   const p = String(pattern);
-  if (p.split(/[\\/]/).includes('..')) return true;
+  // Grep takes several patterns in one line, so a step can also follow a space, a comma or a "!".
+  if (p.split(/[\\/\s,!{}()|]/).includes('..')) return true;
   if (!/[{(]/.test(p)) return false;
   return p.includes('..') || /[{(,|]\s*(?:[\\/~]|[A-Za-z]:)/.test(p);
 }
@@ -54,7 +77,7 @@ function globBase(pattern) {
 
 /**
  * @param {unknown} call                                    what Claude Code sends a PreToolUse hook
- * @param {{ roots: string[], denied: string[] }} fence
+ * @param {{ roots: string[], denied: string[], rules?: import('../rules.mjs').Rule[] }} fence
  * @returns {{ allow: true } | { allow: false, reason: string }}
  */
 export function decide(call, fence) {
@@ -66,6 +89,8 @@ export function decide(call, fence) {
 
   /** @type {string[]} */
   const targets = [];
+  /** @type {string[]} */
+  const named = [];
   if (tool === 'Read') {
     if (!input.file_path) return { allow: false, reason: 'No file was named.' };
     targets.push(String(input.file_path));
@@ -75,15 +100,26 @@ export function decide(call, fence) {
     const filePatterns = tool === 'Glob' ? [input.pattern] : [input.glob];
     for (const pattern of filePatterns.filter(Boolean)) {
       if (climbs(String(pattern))) return { allow: false, reason: 'A file pattern may not use "..", and its alternatives may not start at the disk root, the home folder or a drive.' };
-      const base = globBase(String(pattern));
-      if (base) targets.push(base);
+      for (const spelling of new Set([String(pattern), String(pattern).trim()])) {
+        const base = globBase(spelling);
+        if (base) targets.push(base);
+      }
+      // Grep shows the lines of the files its glob names. A wildcard is not worked out here.
+      if (tool === 'Grep') for (const name of [String(pattern), ...String(pattern).split(/[\s,!{}()|]+/)].filter(Boolean)) named.push(path.join('/', name));
     }
   }
   for (const target of targets) {
-    const absolute = path.isAbsolute(target) || target.startsWith('~') ? target : path.resolve(cwd, target);
-    const allowed = resolveAllowed(absolute, fence.roots, fence.denied);
-    // A path inside the shared folders that is not there yet is the tool's own "not found" to report.
-    if (!allowed.ok && !allowed.missing) return { allow: false, reason: allowed.reason };
+    for (const [i, spelling] of spellings(target, cwd).entries()) {
+      const allowed = resolveAllowed(spelling, fence.roots, fence.denied);
+      // The name as typed has to be there. If Claude Code reads it in some way this script does not
+      // know, what it opens is not what was looked for here.
+      if (!allowed.ok && (i === 0 || !allowed.missing)) return { allow: false, reason: allowed.reason };
+      if (allowed.ok) named.push(allowed.path);
+    }
+  }
+  for (const name of named) {
+    const rule = checkRules(fence.rules || [], 'read_file', name);
+    if (rule) return { allow: false, reason: `The rule "${rule.name}" in the lcc-mcp config file refuses it.` };
   }
   return { allow: true };
 }
@@ -107,7 +143,7 @@ async function main() {
   const fenceFile = String(process.argv[2]);
   try {
     const fence = JSON.parse(readFileSync(fenceFile, 'utf8'));
-    if (!Array.isArray(fence.roots) || !Array.isArray(fence.denied)) throw new Error('the fence file is not complete');
+    if (!Array.isArray(fence.roots) || !Array.isArray(fence.denied) || !Array.isArray(fence.rules)) throw new Error('the fence file is not complete');
     call = JSON.parse(await readStdin());
     verdict = decide(call, fence);
   } catch (e) {

@@ -248,7 +248,7 @@ test('permission rule paths are spelled the way Claude Code reads them', () => {
 
 test('the session arguments carry no user text', () => {
   const args = sessionArgs('id-1', '/tmp/s.json');
-  assert.deepEqual(args, ['-p', '--session-id', 'id-1', '--permission-mode', 'plan', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources', 'user', '--tools', 'Read,Grep,Glob', '--settings', '/tmp/s.json']);
+  assert.deepEqual(args, ['-p', '--session-id', 'id-1', '--permission-mode', 'plan', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources', 'user', '--disable-slash-commands', '--tools', 'Read,Grep,Glob', '--settings', '/tmp/s.json']);
 });
 
 test('the Claude Code command resolves per system', () => {

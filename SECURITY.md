@@ -18,8 +18,8 @@ So the question for every default is: if Claude is tricked right now, how bad is
 
 - **The shell is off.** A tricked Claude gets "The shell tool is switched off on this computer" and nothing runs.
 - **`read_file` stays inside the folders you shared.** A path outside them is refused, and so is a link inside them that points outside. lcc-mcp's own config, keys and logs are never readable, even if you share your whole home folder.
-- **Dispatched sessions are read-only and fenced.** A session cannot write, edit or run commands. It reads only inside the shared folders, and a prompt that names an outside file is refused before the session starts. A settings file inside a shared folder cannot switch the fence off, and a session that read anything the fence did not check gives no answer. It starts without your CLAUDE.md files and without Claude Code's memory notes, which sit outside the shared folders. At most 3 run at once, 30 minutes each.
-- **OAuth is the only way in.** There is no key in the URL. A token is stored as a hash, the owner key too, and 5 wrong keys from one address lock that address out for 15 minutes.
+- **Dispatched sessions are read-only and fenced.** A session cannot write, edit or run commands. It reads only inside the shared folders, and a prompt that names an outside file is refused before the session starts. A settings file inside a shared folder cannot switch the fence off, and a session that read anything the fence did not check gives no answer. It starts without your CLAUDE.md files, your skills and commands, and Claude Code's memory notes, which sit outside the shared folders. A rule that guards `read_file` also refuses a session that names the file. At most 3 run at once, 30 minutes each.
+- **OAuth is the only way in.** There is no key in the URL. A token is stored as a hash, the owner key too, and 5 wrong keys from one address lock that address out for 15 minutes. A refresh token works once. If a used one comes back more than 30 seconds later, every token from that sign in is dropped and you sign in again. A new sign in on a connector drops its older tokens.
 - **The server listens on `127.0.0.1`.** Nothing on your network reaches it except through the tunnel you started. It answers only to the address it is published as, so a web page that points its own domain at your computer gets a refusal.
 - **Every call is logged** to `calls.jsonl`, refused ones included, with the caller's address.
 - **`lcc-mcp off` refuses every call from the next one on**, and `lcc-mcp rotate` drops every token. A session that is already running finishes on its own.
@@ -38,6 +38,8 @@ So the question for every default is: if Claude is tricked right now, how bad is
 
 ## Known limits
 
+- A search over a whole folder, or with a wildcard, is filtered by lcc-mcp's built in list of secret file names. Your own `read_file` rules refuse a file that is named, and not one that such a search finds.
+- If you remove the connector in Claude and add it again, it signs in as a new one, and tokens of the old one last until they run out. Run `lcc-mcp rotate` if you think one was copied.
 - The session fence needs Claude Code 2.1.295 or newer. `lcc-mcp doctor` checks the version.
 - On Windows the fence is tested against a stand-in for Claude Code. The real one has not been run against it.
 - On Windows a `%` in a folder path can expand when a `.cmd` program is started. Avoid shared folders with `%` in the name.
@@ -49,4 +51,4 @@ So the question for every default is: if Claude is tricked right now, how bad is
 
 ## Supported versions
 
-The latest release gets fixes.
+The latest release gets fixes. 0.1.1 fixes eight holes in 0.1.0 (SR-1 to SR-8 in `CHANGELOG.md`), so update if you run 0.1.0.

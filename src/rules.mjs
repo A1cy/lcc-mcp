@@ -14,23 +14,31 @@
  * @property {string[]} [tools]          which tools it guards. Default: shell only
  */
 
+/** One word of a command line, quotes and what is in them included. */
+const WORD = `(?:[^\\s"']|"[^"]*"|'[^']*')+`;
+const GIT_VALUE = '(?:c|-git-dir|-work-tree|-namespace|-config-env)';
+/** git, then any options of its own (-C folder, -c key=value, --no-pager), up to its subcommand. */
+const GIT = `\\bgit(?:\\.exe)?(?:\\s+(?:-${GIT_VALUE}\\s+${WORD}|-(?!${GIT_VALUE}\\s)[\\w-]+(?:=${WORD})?)){0,20}\\s+`;
+/** The words before an option, in the same command. Bounded, so a long line cannot hold the server up. */
+const WORDS = '(?:[^;&|\\n]{0,500}\\s)?["\']?';
+
 /** @type {Rule[]} */
 export const STARTER_RULES = [
   {
     name: 'push-to-main',
     // Names main, master or HEAD, or names no branch at all (a bare push sends the current branch).
-    match: 'git\\s+push\\b.*\\b(main|master|HEAD)\\b|git\\s+push\\b(\\s+-[\\w-]+)*(\\s+[\\w./:@-]+)?\\s*($|[;&|])',
+    match: `${GIT}push\\b.{0,2000}\\b(main|master|HEAD)\\b|${GIT}push\\b(\\s+-[\\w-]+){0,20}(\\s+[\\w./:@-]+)?\\s*($|[;&|])`,
     action: 'refuse',
   },
   {
     name: 'force-push',
-    match: 'git\\s+push\\b.*(--force\\b|--force-with-lease\\b|\\s-f\\b)',
+    match: `${GIT}push\\s+${WORDS}(--force\\b|--force-with-lease\\b|-[a-z]*f[a-z]*\\b|\\+[\\w/])`,
     action: 'refuse',
   },
   {
     name: 'recursive-delete',
     match:
-      '\\brm\\s+(-[a-z]*r[a-z]*\\b|--recursive\\b)|\\bRemove-Item\\b.*-Recurse|\\b(rd|rmdir|del)\\s+/s\\b|\\bgit\\s+clean\\s+-[a-z]*f',
+      `(?<!-)\\brm\\s+${WORDS}(-[a-z]*r[a-z]*\\b|--recursive\\b)|\\bRemove-Item\\s+${WORDS}-r|\\b(rd|rmdir|del)\\s+${WORDS}(/[a-z])*/s(?!\\w|/\\w\\w)|${GIT}clean\\s+${WORDS}(-[a-z]*f|--force\\b)`,
     action: 'refuse',
   },
   {
@@ -48,6 +56,26 @@ export const STARTER_RULES = [
 ];
 
 /**
+ * Starter patterns as 0.1.0 shipped them. init saves the rules in the config file, so an install keeps
+ * the old text for good. parseConfig swaps a pattern that is still word for word one of these for the
+ * one above. A rule the owner changed is not touched.
+ * @type {Record<string, string>}
+ */
+export const SUPERSEDED = {
+  'push-to-main': 'git\\s+push\\b.*\\b(main|master|HEAD)\\b|git\\s+push\\b(\\s+-[\\w-]+)*(\\s+[\\w./:@-]+)?\\s*($|[;&|])',
+  'force-push': 'git\\s+push\\b.*(--force\\b|--force-with-lease\\b|\\s-f\\b)',
+  'recursive-delete': '\\brm\\s+(-[a-z]*r[a-z]*\\b|--recursive\\b)|\\bRemove-Item\\b.*-Recurse|\\b(rd|rmdir|del)\\s+/s\\b|\\bgit\\s+clean\\s+-[a-z]*f',
+};
+
+/** @param {Rule[]} rules @returns {Rule[]} */
+export function upgradeRules(rules) {
+  return rules.map((r) => {
+    const current = Object.hasOwn(SUPERSEDED, r.name) && SUPERSEDED[r.name] === r.match && STARTER_RULES.find((s) => s.name === r.name);
+    return current ? { ...r, match: current.match } : r;
+  });
+}
+
+/**
  * Find the first rule that a call trips.
  * @param {Rule[]} rules
  * @param {string} tool
@@ -55,6 +83,8 @@ export const STARTER_RULES = [
  * @returns {Rule | null}
  */
 export function checkRules(rules, tool, text) {
+  // A shell joins a line that ends in its continuation mark with the next one before it runs it.
+  const joined = text.replace(/[\\`^]\r?\n/g, '');
   for (const rule of rules) {
     const tools = rule.tools && rule.tools.length ? rule.tools : ['shell'];
     if (!tools.includes(tool)) continue;
@@ -65,7 +95,7 @@ export function checkRules(rules, tool, text) {
       // A broken pattern must fail closed: the owner wrote a rule and it cannot be checked.
       return { ...rule, name: `${rule.name} (pattern does not compile)` };
     }
-    if (re.test(text)) return rule;
+    if (re.test(text) || (joined !== text && re.test(joined))) return rule;
   }
   return null;
 }

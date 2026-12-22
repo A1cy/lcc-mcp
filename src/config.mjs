@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { z } from 'zod';
-import { STARTER_RULES } from './rules.mjs';
+import { STARTER_RULES, upgradeRules } from './rules.mjs';
 
 export const DEFAULT_PORT = 47800;
 
@@ -57,7 +57,7 @@ export const configSchema = z.object({
 export function parseConfig(raw) {
   const result = configSchema.safeParse(raw);
   if (result.success) {
-    return { ...result.data, publicBase: result.data.publicBase.replace(/\/+$/, '') };
+    return { ...result.data, rules: upgradeRules(result.data.rules), publicBase: result.data.publicBase.replace(/\/+$/, '') };
   }
   const lines = result.error.issues.map((i) => `  ${i.path.join('.') || '(root)'}: ${i.message}`);
   throw new Error(`The config file is not valid:\n${lines.join('\n')}`);
